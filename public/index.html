@@ -1,0 +1,3706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bolo — Voice-First School Companion (Wispr Flow Prototype)</title>
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter + Noto Sans for Bengali, Devanagari (Hindi/Marathi), Tamil, Gujarati, Telugu, Kannada -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: [
+              'Inter',
+              'Noto Sans Bengali',
+              'Noto Sans Devanagari',
+              'Noto Sans Tamil',
+              'Noto Sans Gujarati',
+              'Noto Sans Telugu',
+              'Noto Sans Kannada',
+              'system-ui',
+              'sans-serif'
+            ],
+          },
+          colors: {
+            warmbg: '#FAF9F6',
+            indigoPrimary: '#3730A3',
+            indigoAccent: '#4F46E5',
+            saffron: '#F59E0B',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Base warm aesthetic & crisp Indian script legibility */
+    body {
+      background-color: #FAF9F6;
+      color: #1C1917;
+      font-family: 'Inter', 'Noto Sans Bengali', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Gujarati', 'Noto Sans Telugu', 'Noto Sans Kannada', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Stealth Wispr Flow textarea: visually hidden, fixed position so focus never causes page jump */
+    .wispr-stealth-input {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 4px;
+      height: 4px;
+      opacity: 0;
+      pointer-events: none;
+      z-index: -1;
+      resize: none;
+      border: 0;
+      padding: 0;
+    }
+
+    /* Animated voice waveform bars */
+    @keyframes wavePulse {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .wave-bar {
+      transform-origin: center;
+      animation: wavePulse 0.9s ease-in-out infinite;
+    }
+    .wave-bar:nth-child(2) { animation-delay: 0.12s; }
+    .wave-bar:nth-child(3) { animation-delay: 0.24s; }
+    .wave-bar:nth-child(4) { animation-delay: 0.36s; }
+    .wave-bar:nth-child(5) { animation-delay: 0.48s; }
+
+    @keyframes glowPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45); }
+      50% { box-shadow: 0 0 0 10px rgba(245, 158, 11, 0); }
+    }
+    .listening-glow { animation: glowPulse 1.6s ease-in-out infinite; }
+
+    @keyframes speakPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+    .speaking-active { animation: speakPulse 1s ease-in-out infinite; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fadeIn { animation: fadeIn 0.2s ease-out; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <div id="app" class="flex-1 flex flex-col min-h-screen"></div>
+  <textarea id="wispr-stealth-textarea" class="wispr-stealth-input" aria-hidden="true" tabindex="-1"></textarea>
+  <div id="modal-container"></div>
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    const STORAGE_KEY = 'bolo_wispr_demo_v1';
+
+    const svg = (inner, size = 18) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+    const ICONS = {
+      check: svg('<polyline points="20 6 9 17 4 12"/>'),
+      close: svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'),
+      inbox: svg('<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>'),
+      lock: svg('<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 16),
+      mic: svg('<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>', 20),
+      micLg: svg('<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>', 30),
+      plus: svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', 14),
+      reply: svg('<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>'),
+      reset: svg('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>'),
+      send: svg('<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>'),
+      share: svg('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>', 16),
+      sparkles: svg('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>', 16),
+      speaker: svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>'),
+      stop: svg('<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>', 16),
+      timeline: svg('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'),
+      wand: svg('<path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/><path d="M17.8 11.8 19 13"/><path d="M15 9h.01"/><path d="M17.8 6.2 19 5"/><path d="m3 21 9-9"/><path d="M12.2 6.2 11 5"/>', 16),
+      workflow: svg('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 6.5h4"/><path d="M17.5 10v4"/>')
+    };
+
+    const DEFAULT_WORKFLOWS = [
+      {
+        id: 'wf_attendance', name: 'Attendance', icon: '📅',
+        description: 'Daily attendance with reason and follow-up.',
+        fields: ['Attendance', 'Reason', 'Follow-up'],
+        defaultShared: true, builtIn: true
+      },
+      {
+        id: 'wf_daily_pulse', name: 'Daily Pulse', icon: '☀️',
+        description: 'Quick end-of-day update: a win, a practice area and what to pack.',
+        fields: ['Highlight', 'Needs Practice', "Tomorrow's Bag"],
+        defaultShared: true, builtIn: true
+      },
+      {
+        id: 'wf_circular', name: 'Circular / Fee Notice', icon: '📢',
+        description: 'Fee collections, trips and notices that need parent action.',
+        fields: ["What's Needed", 'Amount / Item', 'Deadline', 'Signature Required?'],
+        defaultShared: true, builtIn: true
+      },
+      {
+        id: 'wf_report_card', name: 'Report Card / Test Note', icon: '📊',
+        description: 'Test results in plain words with one dinner-table question.',
+        fields: ['Strong Subjects', 'Focus Topic', 'One Dinner Question for Parent'],
+        defaultShared: true, builtIn: true
+      },
+      {
+        id: 'wf_private_obs', name: 'Private Term Observation', icon: '🔒',
+        description: 'Confidential teacher observations — never shown to parents.',
+        fields: ['Category (Academic/Behavior)', 'Observation', 'Follow-up'],
+        defaultShared: false, builtIn: true
+      },
+      {
+        id: 'wf_parent_reply', name: 'Parent Q&A Reply', icon: '💬',
+        description: 'Reply to a parent question received in the inbox.',
+        fields: ['Parent Asked', 'Teacher Answer', 'What to Do at Home'],
+        defaultShared: true, builtIn: true
+      }
+    ];
+
+    const TEACHER_VOICE_SAMPLES = {
+      wf_attendance: [
+        "Aarav is absent today. He has a fever. Please send a doctor's note when he returns.",
+        "Meera came late today because the school bus was delayed.",
+        "Rohan is present today."
+      ],
+      wf_daily_pulse: [
+        "Aarav explained the water cycle diagram clearly to the class today. Still struggling a bit with fractions addition. Tomorrow bring the science chart paper and colour pencils.",
+        "Meera wrote a wonderful short poem in English class. Needs practice with English spelling of silent letters. Bring geometry box tomorrow.",
+        "Rohan led the morning assembly pledge with great energy. Needs practice with multiplication tables 7 and 8. Pack sports uniform and water bottle tomorrow."
+      ],
+      wf_circular: [
+        "Science Museum field trip notice. 350 rupees needed by Friday. Parent signature required in school diary.",
+        "Sports Day house T-shirt. 250 rupees by Wednesday. Signature required on consent slip."
+      ],
+      wf_report_card: [
+        "Unit 2 test: strong in Environmental Science and English reading. Focus topic is fractions word problems. Dinner question: ask him how rainwater forms clouds.",
+        "Strong in Mathematics and Art. Focus topic is speaking louder during class presentations. Dinner question: ask her to read her new poem aloud."
+      ],
+      wf_private_obs: [
+        "Academic and behavior: very polite, sits in back row and stays quiet when stuck on math problems. Follow-up: shift to second row and check notebook twice a week.",
+        "Behavior: very helpful to peers, sometimes shy in large groups. Follow-up: assign small group leader role."
+      ],
+      wf_parent_reply: [
+        "Don't worry, health comes first. I have marked three days of medical leave. Please revise pages 42 and 43 of the math book for 15 minutes at home once he is well.",
+        "Yes, please send the fee receipt copy by Friday morning, no late fine will be charged."
+      ],
+      default_custom: [
+        "Good progress in reading this week. Needs practice with spelling. Please practice ten minutes at home every evening.",
+        "Participated well in class today but needs to focus on speaking up. Talk to your kid about it at dinner."
+      ]
+    };
+
+    // ---- Audio output: Web Speech API with a cloud-voice fallback for languages the device lacks ----
+    let bolo_voices = [];
+    function loadVoices() {
+      if ('speechSynthesis' in window) bolo_voices = window.speechSynthesis.getVoices() || [];
+    }
+    if ('speechSynthesis' in window) {
+      loadVoices();
+      window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+    }
+
+    function findVoice(tag) {
+      loadVoices();
+      const t = tag.toLowerCase().replace('_', '-');
+      const prim = t.split('-')[0];
+      return bolo_voices.find(v => v.lang.toLowerCase().replace('_', '-') === t)
+          || bolo_voices.find(v => v.lang.toLowerCase().replace('_', '-').split('-')[0] === prim)
+          || null;
+    }
+
+    let boloAudio = null;
+    let boloAudioQueue = [];
+    function stopAllAudio() {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      boloAudioQueue = [];
+      if (boloAudio) { boloAudio.pause(); boloAudio = null; }
+    }
+
+    function chunkText(text, max = 180) {
+      const parts = text.replace(/\s+/g, ' ').split(/(?<=[.?!।])\s+/);
+      const chunks = [];
+      let cur = '';
+      parts.forEach(p => {
+        if ((cur + ' ' + p).trim().length <= max) cur = (cur + ' ' + p).trim();
+        else {
+          if (cur) chunks.push(cur);
+          while (p.length > max) { chunks.push(p.slice(0, max)); p = p.slice(max); }
+          cur = p;
+        }
+      });
+      if (cur) chunks.push(cur);
+      return chunks;
+    }
+
+    function playCloudVoice(text, code, id) {
+      boloAudioQueue = chunkText(text);
+      let failed = false;
+      const fail = () => {
+        if (failed) return;
+        failed = true;
+        boloAudioQueue = [];
+        if (ui.speakingId === id) { ui.speakingId = null; render(); }
+        const name = (Object.values(LANG_META).find(l => l.code === code) || {}).englishName || code;
+        showToast('No ' + name + ' voice on this device and the online voice was blocked. Try Microsoft Edge or Chrome on Android.', 'warning');
+      };
+      const next = () => {
+        if (failed || ui.speakingId !== id) return;
+        const piece = boloAudioQueue.shift();
+        if (!piece) { ui.speakingId = null; render(); return; }
+        const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + encodeURIComponent(code) + '&q=' + encodeURIComponent(piece);
+        boloAudio = new Audio();
+        boloAudio.referrerPolicy = 'no-referrer';
+        boloAudio.onended = next;
+        boloAudio.onerror = fail;
+        boloAudio.src = url;
+        boloAudio.play().catch(fail);
+      };
+      next();
+    }
+
+    function speakText(text, lang, id) {
+      const wasSpeakingThis = ui.speakingId === id;
+      stopAllAudio();
+      if (wasSpeakingThis) { ui.speakingId = null; render(); return; }
+      if (!text || !text.trim()) return;
+
+      const tag = (lang === 'en') ? 'en-IN' : ((LANG_META[lang] && LANG_META[lang].ttsLang) || 'en-IN');
+      const voice = ('speechSynthesis' in window) ? findVoice(tag) : null;
+
+      ui.speakingId = id;
+      render();
+
+      if (voice) {
+        // Small delay avoids the Chrome cancel()-then-speak() bug
+        setTimeout(() => {
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.voice = voice;
+          utter.lang = voice.lang;
+          utter.rate = 0.92;
+          window._boloUtter = utter; // keep a reference so it isn't garbage collected mid-speech
+          const done = () => { if (ui.speakingId === id) { ui.speakingId = null; render(); } };
+          utter.onend = done;
+          utter.onerror = done;
+          window.speechSynthesis.speak(utter);
+        }, 80);
+      } else {
+        playCloudVoice(text, tag.split('-')[0], id);
+      }
+    }
+    // Parent native-language voice samples (simulate Wispr Flow dictation in all 7 languages)
+    const PARENT_VOICE_SAMPLES = {
+      bn: [
+        "এই স্যার, ছেলেটা তিনদিন ধরে জ্বর, তাই school যেতে পারছে না।",
+        "স্যার, fee copy কি কালকে দিতে হবে? একটু জানাবেন।",
+        "বাড়িতে ভগ্নাংশের অঙ্ক কীভাবে প্র্যাকটিস করাবো?"
+      ],
+      hi: [
+        "नमस्ते मैडम, बेटे को तीन दिन से बुखार है, इसलिए स्कूल नहीं आ पा रहा है।",
+        "मैडम, क्या फीस की कॉपी कल जमा करनी है?",
+        "घर पर भिन्न के सवाल कैसे अभ्यास करवाएं?"
+      ],
+      ta: [
+        "வணக்கம் மேடம், பையனுக்கு மூன்று நாளாக காய்ச்சல், அதனால் பள்ளிக்கு வர முடியவில்லை.",
+        "மேடம், கட்டண ரசீது நகலை நாளை கொடுக்க வேண்டுமா?",
+        "வீட்டில் பின்ன கணக்குகளை எப்படி பயிற்சி செய்வது?"
+      ],
+      mr: [
+        "नमस्कार मॅडम, मुलाला तीन दिवसांपासून ताप आहे, त्यामुळे तो शाळेत येऊ शकत नाही.",
+        "मॅडम, फीची पावती उद्या जमा करायची आहे का?",
+        "घरी अपूर्णांकाची गणिते कशी सराव करून घ्यावीत?"
+      ],
+      gu: [
+        "નમસ્તે મેડમ, દીકરાને ત્રણ દિવસથી તાવ છે, એટલે શાળાએ આવી શકતો નથી.",
+        "મેડમ, ફીની રસીદની નકલ આવતીકાલે જમા કરાવવાની છે?",
+        "ઘરે અપૂર્ણાંકના દાખલાની પ્રેક્ટિસ કેવી રીતે કરાવવી?"
+      ],
+      te: [
+        "నమస్కారం మేడమ్, బాబుకు మూడు రోజులుగా జ్వరం ఉంది, అందుకే స్కూల్‌కు రాలేకపోతున్నాడు.",
+        "మేడమ్, ఫీజు రసీదు కాపీ రేపు ఇవ్వాలా?",
+        "ఇంట్లో భిన్నాల లెక్కలు ఎలా ప్రాక్టీస్ చేయించాలి?"
+      ],
+      kn: [
+        "ನಮಸ್ಕಾರ ಮೇಡಮ್, ಮಗನಿಗೆ ಮೂರು ದಿನಗಳಿಂದ ಜ್ವರ ಇದೆ, ಆದ್ದರಿಂದ ಶಾಲೆಗೆ ಬರಲು ಆಗುತ್ತಿಲ್ಲ.",
+        "ಮೇಡಮ್, ಫೀಸ್ ರಸೀದಿ ಪ್ರತಿಯನ್ನು ನಾಳೆ ಕೊಡಬೇಕಾ?",
+        "ಮನೆಯಲ್ಲಿ ಭಿನ್ನರಾಶಿ ಲೆಕ್ಕಗಳನ್ನು ಹೇಗೆ ಅಭ್ಯಾಸ ಮಾಡಿಸಬೇಕು?"
+      ]
+    };
+
+    // Live PTM simulated turns
+    const PTM_TEACHER_SAMPLES = [
+      "Welcome! Aarav is very curious in Science and always helps his friends. Right now we are working on fractions in Math, and 10 minutes of daily practice at home will boost his confidence.",
+      "He is doing wonderfully in English reading. Just make sure he brings his science chart on Monday and gets a good night's sleep before the unit quiz.",
+      "Please don't hesitate to send a voice note on Bolo anytime he is unwell or if any circular is unclear."
+    ];
+
+    const PTM_PARENT_SAMPLES = {
+      bn: [
+        "ভগ্নাংশের অঙ্কে বাড়িতে কীভাবে সাহায্য করতে পারি? আমি তো ইংরেজি বইটা ভালো বুঝতে পারি না।",
+        "খুব ভালো লাগলো শুনে। আমি রোজ সন্ধ্যায় ১৫ মিনিট ওকে নিয়ে বসবো।",
+        "বিজ্ঞানের চার্ট প্রজেক্টে কী কী জিনিস লাগবে একটু বলবেন?"
+      ],
+      hi: [
+        "घर पर भिन्न के सवालों में मैं कैसे मदद करूँ? मुझे अंग्रेजी की किताब समझने में थोड़ी दिक्कत होती है।",
+        "यह सुनकर बहुत अच्छा लगा। मैं रोज़ शाम 15 मिनट उसके साथ बैठूँगा।",
+        "विज्ञान के चार्ट प्रोजेक्ट के लिए क्या-क्या सामान चाहिए?"
+      ],
+      ta: [
+        "வீட்டில் பின்ன கணக்குகளில் நான் எப்படி உதவலாம்? ஆங்கில புத்தகம் எனக்கு கொஞ்சம் கஷ்டமாக உள்ளது.",
+        "இதைக் கேட்க மிகவும் மகிழ்ச்சியாக உள்ளது. தினமும் மாலை 15 நிமிடம் அவனுடன் உட்கார்ந்து படிப்பேன்.",
+        "அறிவியல் சார்ட் ப்ராஜெக்டிற்கு என்னென்ன பொருட்கள் வேண்டும்?"
+      ],
+      mr: [
+        "घरी अपूर्णांकांच्या गणितात मी कशी मदत करू? मला इंग्रजी पुस्तक समजायला थोडे कठीण जाते.",
+        "हे ऐकून खूप बरे वाटले. मी रोज संध्याकाळी १५ मिनिटे त्याच्यासोबत बसेन.",
+        "विज्ञानाच्या चार्ट प्रोजेक्टसाठी काय काय साहित्य लागेल?"
+      ],
+      gu: [
+        "ઘરે અપૂર્ણાંકના દાખલામાં હું કેવી રીતે મદદ કરું? મને અંગ્રેજી ચોપડી સમજવામાં થોડી મુશ્કેલી પડે છે.",
+        "આ સાંભળીને ખૂબ આનંદ થયો. હું રોજ સાંજે ૧૫ મિનિટ તેની સાથે બેસીશ.",
+        "વિજ્ઞાનના ચાર્ટ પ્રોજેક્ટ માટે કઈ વસ્તુઓ જોઈશે?"
+      ],
+      te: [
+        "ఇంట్లో భిన్నాల లెక్కలలో నేను ఎలా సహాయం చేయాలి? నాకు ఇంగ్లీష్ పుస్తకం అర్థం చేసుకోవడం కొంచెం కష్టం.",
+        "ఇది విని చాలా సంతోషంగా ఉంది. నేను రోజూ సాయంత్రం 15 నిమిషాలు వాడితో కూర్చుంటాను.",
+        "సైన్స్ చార్ట్ ప్రాజెక్ట్ కోసం ఏమేమి వస్తువులు కావాలి?"
+      ],
+      kn: [
+        "ಮನೆಯಲ್ಲಿ ಭಿನ್ನರಾಶಿ ಲೆಕ್ಕಗಳಲ್ಲಿ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ? ನನಗೆ ಇಂಗ್ಲಿಷ್ ಪುಸ್ತಕ ಅರ್ಥವಾಗುವುದು ಸ್ವಲ್ಪ ಕಷ್ಟ.",
+        "ಇದನ್ನು ಕೇಳಿ ತುಂಬಾ ಖುಷಿಯಾಯಿತು. ನಾನು ಪ್ರತಿದಿನ ಸಂಜೆ 15 ನಿಮಿಷ ಅವನೊಂದಿಗೆ ಕುಳಿತುಕೊಳ್ಳುತ್ತೇನೆ.",
+        "ವಿಜ್ಞಾನದ ಚಾರ್ಟ್ ಪ್ರಾಜೆಕ್ಟ್‌ಗೆ ಯಾವ ಯಾವ ವಸ್ತುಗಳು ಬೇಕು?"
+      ]
+    };
+
+    // =========================================================================
+    // 3. UI STRINGS FOR PARENT VIEW & PTM (7 INDIAN LANGUAGES)
+    // =========================================================================
+    const LANG_META = {
+      bn: { code: 'bn', name: 'বাংলা', englishName: 'Bengali', ttsLang: 'bn-IN' },
+      hi: { code: 'hi', name: 'हिंदी', englishName: 'Hindi', ttsLang: 'hi-IN' },
+      ta: { code: 'ta', name: 'தமிழ்', englishName: 'Tamil', ttsLang: 'ta-IN' },
+      mr: { code: 'mr', name: 'मराठी', englishName: 'Marathi', ttsLang: 'mr-IN' },
+      gu: { code: 'gu', name: 'ગુજરાતી', englishName: 'Gujarati', ttsLang: 'gu-IN' },
+      te: { code: 'te', name: 'తెలుగు', englishName: 'Telugu', ttsLang: 'te-IN' },
+      kn: { code: 'kn', name: 'ಕನ್ನಡ', englishName: 'Kannada', ttsLang: 'kn-IN' }
+    };
+
+    const UI_STRINGS = {
+      bn: {
+        parentWelcome: 'অভিভাবক ড্যাশবোর্ড',
+        termSnapshot: 'টার্ম সারাংশ (Term Snapshot)',
+        listenBtn: 'শুনুন',
+        stopBtn: 'থামান',
+        stopListeningBtn: 'থামান',
+        stoppedHint: 'রেকর্ডিং বন্ধ — আবার বলতে ট্যাপ করুন',
+        dayToDay: 'প্রতিদিনের আপডেট',
+        showEnglish: 'ইংরেজি দেখুন',
+        hideEnglish: 'ইংরেজি লুকান',
+        askTitle: 'শিক্ষককে কিছু জিজ্ঞাসা করুন',
+        askSubtitle: 'বাংলায় বলুন — Bolo সুন্দর ইংরেজিতে শিক্ষককে পাঠিয়ে দেবে',
+        tapSpeak: 'ট্যাপ করে বাংলায় বলুন (Wispr Flow)',
+        listening: 'শুনছি... Wispr Flow দিয়ে বলুন',
+        simulateVoice: 'ভয়েস নমুনা দিন',
+        quickChips: [
+          { label: 'হোমওয়ার্ক সম্পর্কে জানুন', text: 'স্যার, আজকের হোমওয়ার্ক কী আছে একটু জানাবেন?' },
+          { label: 'উপস্থিতি / ছুটি জানান', text: 'এই স্যার, ছেলেটা তিনদিন ধরে জ্বর, তাই school যেতে পারছে না।' },
+          { label: 'সংক্ষিপ্ত আপডেট চান', text: 'স্যার, এই সপ্তাহে পড়াশোনা কেমন চলছে একটু জানাবেন?' }
+        ],
+        nativeConfirm: 'আপনার বার্তা (বাংলা)',
+        englishPreview: 'শিক্ষকের কাছে যাবে (ইংরেজি অনুবাদ)',
+        sendTeacher: 'শিক্ষককে পাঠান',
+        noUpdates: 'এখনও কোনো শেয়ার করা আপডেট নেই।',
+        ptmTitle: 'লাইভ পিটিএম (PTM) সেতু',
+        ptmParentSpeak: 'অভিভাবক বলুন (বাংলা)',
+        ptmTeacherSpeak: 'শিক্ষক বলুন (English)',
+        ptmSuggestionsTitle: 'আপনার সন্তানের রিপোর্ট থেকে প্রস্তাবিত প্রশ্ন (ট্যাপ করুন):',
+        ptmEndSave: 'মিটিং শেষ ও সেভ করুন',
+        strengthLabel: 'ভালো দিক',
+        focusLabel: 'নজর দিতে হবে',
+        upcomingLabel: 'সামনে আছে'
+      },
+      hi: {
+        parentWelcome: 'अभिभावक डैशबोर्ड',
+        termSnapshot: 'टर्म सारांश (Term Snapshot)',
+        listenBtn: 'सुनें',
+        stopBtn: 'रोकें',
+        stopListeningBtn: 'रोकें',
+        stoppedHint: 'रिकॉर्डिंग रुकी — फिर बोलने के लिए टैप करें',
+        dayToDay: 'रोज़ाना अपडेट्स',
+        showEnglish: 'अंग्रेज़ी देखें',
+        hideEnglish: 'अंग्रेज़ी छिपाएं',
+        askTitle: 'शिक्षक से कुछ पूछें',
+        askSubtitle: 'हिंदी में बोलें — Bolo इसे सरल अंग्रेज़ी में शिक्षक को भेज देगा',
+        tapSpeak: 'टैप करें और हिंदी में बोलें (Wispr Flow)',
+        listening: 'सुन रहा हूँ... Wispr Flow से बोलें',
+        simulateVoice: 'वॉइस सैंपल आज़माएं',
+        quickChips: [
+          { label: 'होमवर्क के बारे में पूछें', text: 'मैडम, आज का होमवर्क क्या है कृपया बताएं?' },
+          { label: 'उपस्थिति / छुट्टी बताएं', text: 'नमस्ते मैडम, बेटे को तीन दिन से बुखार है, इसलिए स्कूल नहीं आ पा रहा है।' },
+          { label: 'जल्दी अपडेट मांगें', text: 'मैडम, इस हफ्ते पढ़ाई कैसी चल रही है कृपया बताएं?' }
+        ],
+        nativeConfirm: 'आपका संदेश (हिंदी)',
+        englishPreview: 'शिक्षक को जाएगा (अंग्रेज़ी अनुवाद)',
+        sendTeacher: 'शिक्षक को भेजें',
+        noUpdates: 'अभी कोई साझा अपडेट नहीं है।',
+        ptmTitle: 'लाइव पीटीएम (PTM) ब्रिज',
+        ptmParentSpeak: 'अभिभावक बोलें (हिंदी)',
+        ptmTeacherSpeak: 'शिक्षक बोलें (English)',
+        ptmSuggestionsTitle: 'बच्चे की रिपोर्ट से स्मार्ट सवाल (टैप करें):',
+        ptmEndSave: 'मीटिंग समाप्त और सेव करें',
+        strengthLabel: 'मजबूत पक्ष',
+        focusLabel: 'ध्यान देने योग्य',
+        upcomingLabel: 'आगामी सूचना'
+      },
+      ta: {
+        parentWelcome: 'பெற்றோர் முகப்பு',
+        termSnapshot: 'பருவ சுருக்கம் (Term Snapshot)',
+        listenBtn: 'கேளுங்கள்',
+        stopBtn: 'நிறுத்து',
+        stopListeningBtn: 'நிறுத்து',
+        stoppedHint: 'பதிவு நிறுத்தப்பட்டது — மீண்டும் பேச தட்டவும்',
+        dayToDay: 'தினசரி தகவல்கள்',
+        showEnglish: 'ஆங்கிலம் காட்டு',
+        hideEnglish: 'ஆங்கிலம் மறை',
+        askTitle: 'ஆசிரியரிடம் கேளுங்கள்',
+        askSubtitle: 'தமிழில் பேசுங்கள் — Bolo ஆங்கிலத்தில் ஆசிரியருக்கு அனுப்பும்',
+        tapSpeak: 'தட்டி தமிழில் பேசுங்கள் (Wispr Flow)',
+        listening: 'கேட்கிறது... Wispr Flow மூலம் பேசுங்கள்',
+        simulateVoice: 'குரல் மாதிரி',
+        quickChips: [
+          { label: 'வீட்டுப்பாடம் பற்றி கேட்க', text: 'மேடம், இன்றைய வீட்டுப்பாடம் என்ன என்று சொல்ல முடியுமா?' },
+          { label: 'வருகை / விடுப்பு தகவல்', text: 'வணக்கம் மேடம், பையனுக்கு மூன்று நாளாக காய்ச்சல், அதனால் பள்ளிக்கு வர முடியவில்லை.' },
+          { label: 'விரைவு தகவல் கேட்க', text: 'மேடம், இந்த வாரம் படிப்பு எப்படி உள்ளது என்று சொல்லுங்கள்?' }
+        ],
+        nativeConfirm: 'உங்கள் செய்தி (தமிழ்)',
+        englishPreview: 'ஆசிரியருக்கு செல்லும் (ஆங்கில மொழிபெயர்ப்பு)',
+        sendTeacher: 'ஆசிரியருக்கு அனுப்பு',
+        noUpdates: 'பகிரப்பட்ட தகவல்கள் இன்னும் இல்லை.',
+        ptmTitle: 'நேரடி PTM பாலம்',
+        ptmParentSpeak: 'பெற்றோர் பேசுங்கள் (தமிழ்)',
+        ptmTeacherSpeak: 'ஆசிரியர் பேசுங்கள் (English)',
+        ptmSuggestionsTitle: 'மாணவர் பதிவிலிருந்து பரிந்துரைக்கப்பட்ட கேள்விகள் (தட்டவும்):',
+        ptmEndSave: 'PTM முடித்து சேமிக்கவும்',
+        strengthLabel: 'சிறப்பானவை',
+        focusLabel: 'கவனம் தேவை',
+        upcomingLabel: 'வரவிருக்கும் தகவல்'
+      },
+      mr: {
+        parentWelcome: 'पालक डॅशबोर्ड',
+        termSnapshot: 'सत्र सारांश (Term Snapshot)',
+        listenBtn: 'ऐका',
+        stopBtn: 'थांबवा',
+        stopListeningBtn: 'थांबवा',
+        stoppedHint: 'रेकॉर्डिंग थांबले — पुन्हा बोलण्यासाठी टॅप करा',
+        dayToDay: 'दैनंदिन अपडेट्स',
+        showEnglish: 'इंग्रजी पहा',
+        hideEnglish: 'इंग्रजी लपवा',
+        askTitle: 'शिक्षकांना काही विचारा',
+        askSubtitle: 'मराठीत बोला — Bolo सोप्या इंग्रजीत शिक्षकांना पाठवेल',
+        tapSpeak: 'टॅप करा आणि मराठीत बोला (Wispr Flow)',
+        listening: 'ऐकत आहे... Wispr Flow ने बोला',
+        simulateVoice: 'आवाज नमुना पहा',
+        quickChips: [
+          { label: 'गृहपाठाबद्दल विचारा', text: 'मॅडम, आजचा गृहपाठ काय आहे कृपया सांगाल का?' },
+          { label: 'हजेरी / रजा कळवा', text: 'नमस्कार मॅडम, मुलाला तीन दिवसांपासून ताप आहे, त्यामुळे तो शाळेत येऊ शकत नाही.' },
+          { label: 'त्वरित अपडेट मागा', text: 'मॅडम, या आठवड्यात अभ्यास कसा चालू आहे कृपया सांगाल का?' }
+        ],
+        nativeConfirm: 'तुमचा संदेश (मराठी)',
+        englishPreview: 'शिक्षकांना पाठवले जाईल (इंग्रजी भाषांतर)',
+        sendTeacher: 'शिक्षकांना पाठवा',
+        noUpdates: 'अद्याप कोणतेही शेअर केलेले अपडेट्स नाहीत.',
+        ptmTitle: 'थेट पीटीएम (PTM) संवाद',
+        ptmParentSpeak: 'पालक बोला (मराठी)',
+        ptmTeacherSpeak: 'शिक्षक बोला (English)',
+        ptmSuggestionsTitle: 'तुमच्या मुलाच्या नोंदीवरून सुचवलेले प्रश्न (टॅप करा):',
+        ptmEndSave: 'मीटिंग संपवा आणि सेव्ह करा',
+        strengthLabel: 'उत्तम बाजू',
+        focusLabel: 'लक्ष देण्याचा विषय',
+        upcomingLabel: 'पुढील सूचना'
+      },
+      gu: {
+        parentWelcome: 'વાલી ડેશબોર્ડ',
+        termSnapshot: 'સત્ર સારાંશ (Term Snapshot)',
+        listenBtn: 'સાંભળો',
+        stopBtn: 'રોકો',
+        stopListeningBtn: 'રોકો',
+        stoppedHint: 'રેકોર્ડિંગ બંધ — ફરી બોલવા માટે ટૅપ કરો',
+        dayToDay: 'દૈનિક અપડેટ્સ',
+        showEnglish: 'અંગ્રેજી જુઓ',
+        hideEnglish: 'અંગ્રેજી છુપાવો',
+        askTitle: 'શિક્ષકને કંઈ પૂછો',
+        askSubtitle: 'ગુજરાતીમાં બોલો — Bolo સરળ અંગ્રેજીમાં શિક્ષકને મોકલી દેશે',
+        tapSpeak: 'ટૅપ કરો અને ગુજરાતીમાં બોલો (Wispr Flow)',
+        listening: 'સાંભળી રહ્યું છે... Wispr Flow થી બોલો',
+        simulateVoice: 'વૉઇસ નમૂનો અજમાવો',
+        quickChips: [
+          { label: 'હોમવર્ક વિશે પૂછો', text: 'મેડમ, આજનું હોમવર્ક શું છે તે જણાવશો?' },
+          { label: 'હાજરી / રજા જણાવો', text: 'નમસ્તે મેડમ, દીકરાને ત્રણ દિવસથી તાવ છે, એટલે શાળાએ આવી શકતો નથી.' },
+          { label: 'ઝડપી અપડેટ માંગો', text: 'મેડમ, આ અઠવાડિયે અભ્યાસ કેવો ચાલી રહ્યો છે તે જણાવશો?' }
+        ],
+        nativeConfirm: 'તમારો સંદેશ (ગુજરાતી)',
+        englishPreview: 'શિક્ષકને જશે (અંગ્રેજી અનુવાદ)',
+        sendTeacher: 'શિક્ષકને મોકલો',
+        noUpdates: 'હજી સુધી કોઈ શેર કરેલ અપડેટ નથી.',
+        ptmTitle: 'લાઇવ PTM સેતુ',
+        ptmParentSpeak: 'વાલી બોલો (ગુજરાતી)',
+        ptmTeacherSpeak: 'શિક્ષક બોલો (English)',
+        ptmSuggestionsTitle: 'તમારા બાળકના રિપોર્ટ પરથી સૂચવેલા પ્રશ્નો (ટૅપ કરો):',
+        ptmEndSave: 'મીટિંગ પૂરી કરો અને સેવ કરો',
+        strengthLabel: 'મજબૂત પાસું',
+        focusLabel: 'ધ્યાન આપવા જેવું',
+        upcomingLabel: 'આગામી સૂચના'
+      },
+      te: {
+        parentWelcome: 'తల్లిదండ్రుల డాష్‌బోర్డ్',
+        termSnapshot: 'టర్మ్ సారాంశం (Term Snapshot)',
+        listenBtn: 'వినండి',
+        stopBtn: 'ఆపండి',
+        stopListeningBtn: 'ఆపండి',
+        stoppedHint: 'రికార్డింగ్ ఆగింది — మళ్లీ మాట్లాడటానికి ట్యాప్ చేయండి',
+        dayToDay: 'రోజువారీ అప్‌డేట్స్',
+        showEnglish: 'ఇంగ్లీష్ చూడండి',
+        hideEnglish: 'ఇంగ్లీష్ దాచండి',
+        askTitle: 'టీచర్‌ని అడగండి',
+        askSubtitle: 'తెలుగులో మాట్లాడండి — Bolo స్పష్టమైన ఇంగ్లీష్‌లో టీచర్‌కు పంపుతుంది',
+        tapSpeak: 'ట్యాప్ చేసి తెలుగులో మాట్లాడండి (Wispr Flow)',
+        listening: 'వింటోంది... Wispr Flow తో మాట్లాడండి',
+        simulateVoice: 'వాయిస్ నమూనా',
+        quickChips: [
+          { label: 'హోంవర్క్ గురించి అడగండి', text: 'మేడమ్, ఈరోజు హోంవర్క్ ఏమిటో దయచేసి చెబుతారా?' },
+          { label: 'హాజరు / సెలవు తెలపండి', text: 'నమస్కారం మేడమ్, బాబుకు మూడు రోజులుగా జ్వరం ఉంది, అందుకే స్కూల్‌కు రాలేకపోతున్నాడు.' },
+          { label: 'త్వరిత అప్‌డేట్ అడగండి', text: 'మేడమ్, ఈ వారం చదువు ఎలా ఉందో కొంచెం చెబుతారా?' }
+        ],
+        nativeConfirm: 'మీ సందేశం (తెలుగు)',
+        englishPreview: 'టీచర్‌కు వెళ్లేది (ఇంగ్లీష్ అనువాదం)',
+        sendTeacher: 'టీచర్‌కు పంపండి',
+        noUpdates: 'ఇంకా షేర్ చేసిన అప్‌డేట్స్ లేవు.',
+        ptmTitle: 'లైవ్ PTM వారధి',
+        ptmParentSpeak: 'తల్లిదండ్రులు మాట్లాడండి (తెలుగు)',
+        ptmTeacherSpeak: 'టీచర్ మాట్లాడండి (English)',
+        ptmSuggestionsTitle: 'మీ పిల్లల రిపోర్ట్ ఆధారంగా స్మార్ట్ ప్రశ్నలు (ట్యాప్ చేయండి):',
+        ptmEndSave: 'మీటింగ్ ముగించి సేవ్ చేయండి',
+        strengthLabel: 'మంచి అంశాలు',
+        focusLabel: 'శ్రద్ధ పెట్టాల్సినవి',
+        upcomingLabel: 'రాబోయే సమాచారం'
+      },
+      kn: {
+        parentWelcome: 'ಪೋಷಕರ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್',
+        termSnapshot: 'ಅವಧಿಯ ಸಾರಾಂಶ (Term Snapshot)',
+        listenBtn: 'ಕೇಳಿ',
+        stopBtn: 'ನಿಲ್ಲಿಸಿ',
+        stopListeningBtn: 'ನಿಲ್ಲಿಸಿ',
+        stoppedHint: 'ರೆಕಾರ್ಡಿಂಗ್ ನಿಂತಿದೆ — ಮತ್ತೆ ಮಾತನಾಡಲು ಟ್ಯಾಪ್ ಮಾಡಿ',
+        dayToDay: 'ದೈನಂದಿನ ಅಪ್‌ಡೇಟ್‌ಗಳು',
+        showEnglish: 'ಇಂಗ್ಲಿಷ್ ನೋಡಿ',
+        hideEnglish: 'ಇಂಗ್ಲಿಷ್ ಮರೆಮಾಡಿ',
+        askTitle: 'ಶಿಕ್ಷಕರನ್ನು ಕೇಳಿ',
+        askSubtitle: 'ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡಿ — Bolo ಸರಳ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಶಿಕ್ಷಕರಿಗೆ ಕಳುಹಿಸುತ್ತದೆ',
+        tapSpeak: 'ಟ್ಯಾಪ್ ಮಾಡಿ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡಿ (Wispr Flow)',
+        listening: 'ಕೇಳುತ್ತಿದೆ... Wispr Flow ಮೂಲಕ ಮಾತನಾಡಿ',
+        simulateVoice: 'ಧ್ವನಿ ಮಾದರಿ',
+        quickChips: [
+          { label: 'ಹೋಂವರ್ಕ್ ಬಗ್ಗೆ ಕೇಳಿ', text: 'ಮೇಡಮ್, ಇಂದಿನ ಹೋಂವರ್ಕ್ ಏನು ಎಂದು ತಿಳಿಸುತ್ತೀರಾ?' },
+          { label: 'ಹಾಜರಾತಿ / ರಜೆ ತಿಳಿಸಿ', text: 'ನಮಸ್ಕಾರ ಮೇಡಮ್, ಮಗನಿಗೆ ಮೂರು ದಿನಗಳಿಂದ ಜ್ವರ ಇದೆ, ಆದ್ದರಿಂದ ಶಾಲೆಗೆ ಬರಲು ಆಗುತ್ತಿಲ್ಲ.' },
+          { label: 'ತ್ವರಿತ ಮಾಹಿತಿ ಕೇಳಿ', text: 'ಮೇಡಮ್, ಈ ವಾರ ಓದು ಹೇಗೆ ನಡೆಯುತ್ತಿದೆ ಎಂದು ತಿಳಿಸುತ್ತೀರಾ?' }
+        ],
+        nativeConfirm: 'ನಿಮ್ಮ ಸಂದೇಶ (ಕನ್ನಡ)',
+        englishPreview: 'ಶಿಕ್ಷಕರಿಗೆ ಹೋಗುತ್ತದೆ (ಇಂಗ್ಲಿಷ್ ಅನುವಾದ)',
+        sendTeacher: 'ಶಿಕ್ಷಕರಿಗೆ ಕಳುಹಿಸಿ',
+        noUpdates: 'ಹಂಚಿಕೊಂಡ ಅಪ್‌ಡೇಟ್‌ಗಳು ಇನ್ನೂ ಇಲ್ಲ.',
+        ptmTitle: 'ಲೈವ್ PTM ಸೇತುವೆ',
+        ptmParentSpeak: 'ಪೋಷಕರು ಮಾತನಾಡಿ (ಕನ್ನಡ)',
+        ptmTeacherSpeak: 'ಶಿಕ್ಷಕರು ಮಾತನಾಡಿ (English)',
+        ptmSuggestionsTitle: 'ಮಗುವಿನ ವರದಿಯಿಂದ ಸೂಚಿಸಲಾದ ಪ್ರಶ್ನೆಗಳು (ಟ್ಯಾಪ್ ಮಾಡಿ):',
+        ptmEndSave: 'PTM ಮುಗಿಸಿ ಮತ್ತು ಸೇವ್ ಮಾಡಿ',
+        strengthLabel: 'ಉತ್ತಮ ಅಂಶಗಳು',
+        focusLabel: 'ಗಮನ ಕೊಡಬೇಕಾದ್ದು',
+        upcomingLabel: 'ಮುಂಬರುವ ಮಾಹಿತಿ'
+      }
+    };
+
+    // =========================================================================
+    // 4. PRE-LOADED DEMO STUDENTS & CENTRALIZED TERM TIMELINES
+    // =========================================================================
+    function getInitialState() {
+      return {
+        view: 'entry', // 'entry' | 'teacher' | 'parent' | 'ptm'
+        teacherTab: 'workflows', // 'workflows' | 'inbox' | 'timeline'
+        parentLang: 'bn', // 'bn' | 'hi' | 'ta'
+        selectedStudentId: 'stu_aarav',
+        activeWorkflowId: 'wf_daily_pulse',
+        workflows: JSON.parse(JSON.stringify(DEFAULT_WORKFLOWS)),
+        students: [
+          {
+            id: 'stu_aarav',
+            name: 'Aarav Das',
+            className: 'Class 4B',
+            rollNo: '04',
+            parentName: 'Subrata Das',
+            timeline: [
+              {
+                id: 'tl_101',
+                workflowId: 'wf_daily_pulse',
+                workflowName: 'Daily Pulse',
+                workflowIcon: '☀️',
+                timestamp: 'Today, 2:15 PM',
+                shared: true,
+                rawText: 'Aarav explained the water cycle diagram clearly to the class today. Still struggling a bit with fractions addition. Tomorrow bring the science chart paper and colour pencils.',
+                fields: {
+                  'Highlight': 'Explained the water cycle diagram clearly in Science class.',
+                  'Needs Practice': 'Struggling with fractions addition — 10 mins practice needed.',
+                  "Tomorrow's Bag": 'Science chart paper and colour pencils.'
+                }
+              },
+              {
+                id: 'tl_102',
+                workflowId: 'wf_circular',
+                workflowName: 'Circular / Fee Notice',
+                workflowIcon: '📢',
+                timestamp: 'Yesterday, 1:40 PM',
+                shared: true,
+                rawText: 'Science Museum field trip notice. 350 rupees needed by Friday. Parent signature required in school diary.',
+                fields: {
+                  "What's Needed": 'Class 4B Science Museum educational trip',
+                  'Amount / Item': '₹350 in a labelled envelope',
+                  'Deadline': 'This Friday (Dec 4)',
+                  'Signature Required?': 'Yes — sign page 14 of school diary'
+                }
+              },
+              {
+                id: 'tl_103',
+                workflowId: 'wf_report_card',
+                workflowName: 'Report Card / Test Note',
+                workflowIcon: '📊',
+                timestamp: 'Nov 24, 3:05 PM',
+                shared: true,
+                rawText: 'Unit 2 test: strong in Environmental Science (18/20) and English reading. Focus topic is fractions word problems. Dinner question: ask him how rainwater forms clouds.',
+                fields: {
+                  'Strong Subjects': 'Environmental Science (18/20) & English reading',
+                  'Focus Topic': 'Fractions and simple word problems',
+                  'One Dinner Question for Parent': 'Ask Aarav: "How does rainwater turn into clouds?"'
+                }
+              },
+              {
+                id: 'tl_104',
+                workflowId: 'wf_private_obs',
+                workflowName: 'Private Term Observation',
+                workflowIcon: '🔒',
+                timestamp: 'Nov 20, 11:30 AM',
+                shared: false,
+                rawText: 'Academic & Behavior: Very polite, sits in back row and stays quiet when stuck on math problems. Follow-up: shift to 2nd row and check notebook twice a week.',
+                fields: {
+                  'Category (Academic/Behavior)': 'Academic & Behavior',
+                  'Observation': 'Hesitates to raise hand when confused during Math fractions.',
+                  'Follow-up': 'Moved to 2nd row; check classwork notebook twice a week.'
+                }
+              }
+            ],
+            inbox: [
+              {
+                id: 'msg_201',
+                lang: 'bn',
+                nativeText: 'স্যার, শুক্রবারের সায়েন্স মিউজিয়াম ট্রিপের ফি কি কালকে দিতে হবে?',
+                englishText: 'Sir, do we need to submit the fee for Friday’s Science Museum trip tomorrow?',
+                timestamp: 'Today, 4:10 PM',
+                status: 'pending'
+              }
+            ],
+            ptmTurns: [
+              {
+                id: 'ptm_1',
+                speaker: 'teacher',
+                originalText: 'Namaste Mr. Das! Aarav is doing very well in Science and English reading this term.',
+                translatedText: 'নমস্কার দাস বাবু! আরভ এই টার্মে বিজ্ঞান এবং ইংরেজি পড়ায় খুব ভালো করছে।',
+                lang: 'bn',
+                timestamp: 'Just now'
+              }
+            ]
+          },
+          {
+            id: 'stu_meera',
+            name: 'Meera Nair',
+            className: 'Class 4B',
+            rollNo: '12',
+            parentName: 'Lakshmi Nair',
+            timeline: [
+              {
+                id: 'tl_301',
+                workflowId: 'wf_daily_pulse',
+                workflowName: 'Daily Pulse',
+                workflowIcon: '☀️',
+                timestamp: 'Today, 2:00 PM',
+                shared: true,
+                rawText: 'Meera wrote a wonderful short poem in English class. Needs practice with English spelling of silent letters. Bring geometry box tomorrow.',
+                fields: {
+                  'Highlight': 'Wrote a creative short poem in English class.',
+                  'Needs Practice': 'English spelling of silent-letter words.',
+                  "Tomorrow's Bag": 'Geometry box and cursive writing book.'
+                }
+              },
+              {
+                id: 'tl_302',
+                workflowId: 'wf_report_card',
+                workflowName: 'Report Card / Test Note',
+                workflowIcon: '📊',
+                timestamp: 'Nov 23, 2:50 PM',
+                shared: true,
+                rawText: 'Strong in Mathematics (19/20) and Art. Focus topic is speaking louder during class presentations. Dinner question: ask her to recite her new poem.',
+                fields: {
+                  'Strong Subjects': 'Mathematics (19/20) & Drawing',
+                  'Focus Topic': 'Speaking loudly during class presentations',
+                  'One Dinner Question for Parent': 'Ask Meera to read her new poem aloud at dinner!'
+                }
+              },
+              {
+                id: 'tl_303',
+                workflowId: 'wf_private_obs',
+                workflowName: 'Private Term Observation',
+                workflowIcon: '🔒',
+                timestamp: 'Nov 18, 12:15 PM',
+                shared: false,
+                rawText: 'Behavior: Very helpful to peers, sometimes shy in large groups. Follow-up: assign small group leader role.',
+                fields: {
+                  'Category (Academic/Behavior)': 'Behavior',
+                  'Observation': 'Helpful to classmates but shy when presenting alone.',
+                  'Follow-up': 'Pair with a friendly partner for next Monday recitation.'
+                }
+              }
+            ],
+            inbox: [],
+            ptmTurns: []
+          },
+          {
+            id: 'stu_rohan',
+            name: 'Rohan Sharma',
+            className: 'Class 4B',
+            rollNo: '19',
+            parentName: 'Rajesh Sharma',
+            timeline: [
+              {
+                id: 'tl_401',
+                workflowId: 'wf_daily_pulse',
+                workflowName: 'Daily Pulse',
+                workflowIcon: '☀️',
+                timestamp: 'Today, 1:55 PM',
+                shared: true,
+                rawText: 'Rohan led the morning assembly pledge with great energy. Needs practice with multiplication tables 7 and 8. Pack sports uniform and water bottle tomorrow.',
+                fields: {
+                  'Highlight': 'Led the morning assembly pledge with great energy.',
+                  'Needs Practice': 'Multiplication tables of 7 and 8.',
+                  "Tomorrow's Bag": 'Sports uniform, white shoes, and water bottle.'
+                }
+              },
+              {
+                id: 'tl_402',
+                workflowId: 'wf_circular',
+                workflowName: 'Circular / Fee Notice',
+                workflowIcon: '📢',
+                timestamp: 'Nov 25, 1:10 PM',
+                shared: true,
+                rawText: 'Sports Day house T-shirt. 250 rupees by Wednesday. Signature required on consent slip.',
+                fields: {
+                  "What's Needed": 'Annual Sports Day House T-shirt',
+                  'Amount / Item': '₹250',
+                  'Deadline': 'Next Wednesday',
+                  'Signature Required?': 'Yes — on the yellow consent slip'
+                }
+              }
+            ],
+            inbox: [
+              {
+                id: 'msg_401',
+                lang: 'hi',
+                nativeText: 'मैडम, क्या रोहन को कल स्पोर्ट्स यूनिफॉर्म पहनकर आना है?',
+                englishText: 'Ma’am, does Rohan need to come in his sports uniform tomorrow?',
+                timestamp: 'Yesterday, 6:20 PM',
+                status: 'pending'
+              }
+            ],
+            ptmTurns: []
+          }
+        ]
+      };
+    }
+
+    // ---- Dates, attendance helpers and state migration ----
+    const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+    const ATTENDANCE_NATIVE = {
+      'present':  { bn: 'উপস্থিত', hi: 'उपस्थित', ta: 'வருகை', mr: 'उपस्थित', gu: 'હાજર', te: 'హాజరు', kn: 'ಹಾಜರು' },
+      'absent':   { bn: 'অনুপস্থিত', hi: 'अनुपस्थित', ta: 'வரவில்லை', mr: 'गैरहजर', gu: 'ગેરહાજર', te: 'గైర్హాజరు', kn: 'ಗೈರುಹಾಜರು' },
+      'late':     { bn: 'দেরিতে এসেছে', hi: 'देर से आया', ta: 'தாமதமாக வந்தார்', mr: 'उशिरा आला', gu: 'મોડા આવ્યા', te: 'ఆలస్యంగా వచ్చారు', kn: 'ತಡವಾಗಿ ಬಂದರು' },
+      'half day': { bn: 'অর্ধদিন', hi: 'आधा दिन', ta: 'அரை நாள்', mr: 'अर्धा दिवस', gu: 'અડધો દિવસ', te: 'అర్ధ రోజు', kn: 'ಅರ್ಧ ದಿನ' }
+    };
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function toISO(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+    function todayISO() { return toISO(new Date()); }
+    function parseISO(str) { const [y, m, d] = str.split('-').map(Number); return new Date(y, m - 1, d); }
+    function addDaysISO(str, n) { const d = parseISO(str); d.setDate(d.getDate() + n); return toISO(d); }
+    function formatDateLabel(str) { const d = parseISO(str); return MONTHS_SHORT[d.getMonth()] + ' ' + d.getDate(); }
+
+    function deriveEntryDate(ts) {
+      const t = (ts || '').trim();
+      if (/^today|^just now/i.test(t)) return todayISO();
+      if (/^yesterday/i.test(t)) return addDaysISO(todayISO(), -1);
+      const m = t.match(/^([A-Za-z]{3})[a-z]*\s+(\d{1,2})/);
+      if (m) {
+        const mi = MONTHS_SHORT.findIndex(x => x.toLowerCase() === m[1].toLowerCase());
+        if (mi >= 0) {
+          const now = new Date();
+          let d = new Date(now.getFullYear(), mi, +m[2]);
+          if (d > now) d = new Date(now.getFullYear() - 1, mi, +m[2]);
+          return toISO(d);
+        }
+      }
+      return todayISO();
+    }
+
+    function seedAttendance(st) {
+      const today = todayISO();
+      const days = [];
+      for (let i = 35; i >= 0; i--) {
+        const iso = addDaysISO(today, -i);
+        const wd = parseISO(iso).getDay();
+        if (wd !== 0 && wd !== 6) days.push(iso);
+      }
+      const n = days.length;
+      const plans = {
+        stu_aarav: { [n - 8]: ['Absent', 'Fever'], [n - 7]: ['Absent', 'Fever'], [n - 6]: ['Absent', 'Fever'], [n - 3]: ['Late', 'School bus was delayed.'] },
+        stu_meera: { [n - 12]: ['Late', 'School bus was delayed.'] },
+        stu_rohan: { [n - 5]: ['Absent', 'Fever'], [n - 14]: ['Half Day', ''] }
+      };
+      st.students.forEach(stu => {
+        const plan = plans[stu.id];
+        if (!plan) return;
+        days.forEach((iso, idx) => {
+          if (stu.timeline.some(t => t.workflowId === 'wf_attendance' && t.date === iso)) return;
+          const [status, reason] = plan[idx] || ['Present', ''];
+          const fields = { 'Attendance': status };
+          if (reason) fields['Reason'] = reason;
+          stu.timeline.push({
+            id: 'tl_att_' + stu.id + '_' + iso,
+            workflowId: 'wf_attendance',
+            workflowName: 'Attendance',
+            workflowIcon: '📅',
+            timestamp: formatDateLabel(iso),
+            date: iso,
+            shared: true,
+            rawText: '',
+            fields
+          });
+        });
+      });
+    }
+
+    function normalizeState(st) {
+      DEFAULT_WORKFLOWS.forEach(dw => {
+        if (!st.workflows.some(w => w.id === dw.id)) {
+          st.workflows.splice(0, 0, JSON.parse(JSON.stringify(dw)));
+        }
+      });
+      st.students.forEach(stu => stu.timeline.forEach(e => { if (!e.date) e.date = deriveEntryDate(e.timestamp); }));
+      if (!st.attendanceSeeded) { seedAttendance(st); st.attendanceSeeded = true; }
+      return st;
+    }
+
+    // Load or initialize app state
+    let state = normalizeState(loadState());
+
+    // Ephemeral UI state (not persisted to localStorage)
+    let ui = {
+      activeVoiceZone: null, // 'teacher-workflow' | 'parent-ask' | 'ptm-teacher' | 'ptm-parent'
+      lastStoppedZone: null,
+      teacherRawText: '',
+      teacherFields: {},
+      teacherShareToggle: true,
+      replyingToInboxId: null,
+      autoFormatTimer: null,
+      autoFormatPending: false,
+      timelineFilter: 'all', // 'all' | 'shared' | 'private' | workflowId
+      parentAskText: '',
+      showEnglishCards: {}, // { [timelineId]: boolean }
+      ptmTeacherText: '',
+      ptmParentText: '',
+      speakingId: null,
+      sampleCounter: 0,
+      entryDate: todayISO(),
+      calYear: new Date().getFullYear(),
+      calMonth: new Date().getMonth(),
+      calSelected: todayISO()
+    };
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.students && parsed.workflows) {
+            return parsed;
+          }
+        }
+      } catch (e) {
+        console.warn('LocalStorage read failed, using defaults:', e);
+      }
+      return getInitialState();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('LocalStorage write failed:', e);
+      }
+    }
+
+    function getCurrentStudent() {
+      return state.students.find(s => s.id === state.selectedStudentId) || state.students[0];
+    }
+
+    function getActiveWorkflow() {
+      return state.workflows.find(w => w.id === state.activeWorkflowId) || state.workflows[0];
+    }
+
+    // =========================================================================
+    // 5. BUILT-IN SMART LOCAL TRANSLATOR (Zero API Key — All 7 Indian Languages)
+    // =========================================================================
+    const FIELD_LABEL_TRANSLATIONS = {
+      'Attendance': {
+        bn: 'উপস্থিতি', hi: 'उपस्थिति', ta: 'வருகைப்பதிவு',
+        mr: 'उपस्थिती', gu: 'હાજરી', te: 'హాజరు', kn: 'ಹಾಜರಾತಿ'
+      },
+      'Reason': {
+        bn: 'কারণ', hi: 'कारण', ta: 'காரணம்',
+        mr: 'कारण', gu: 'કારણ', te: 'కారణం', kn: 'ಕಾರಣ'
+      },
+      'Follow-up': {
+        bn: 'পরবর্তী করণীয়', hi: 'आगे की कार्रवाई', ta: 'தொடர் நடவடிக்கை',
+        mr: 'पुढील कार्यवाही', gu: 'આગળની કાર્યવાહી', te: 'తదుపరి చర్య', kn: 'ಮುಂದಿನ ಕ್ರಮ'
+      },
+      'Highlight': {
+        bn: 'আজকের ভালো দিক', hi: 'आज की खास बात', ta: 'இன்றைய சிறப்பு',
+        mr: 'आजची खास गोष्ट', gu: 'આજની ખાસ વાત', te: 'ఈరోజు విశేషం', kn: 'ಇಂದಿನ ವಿಶೇಷ'
+      },
+      'Needs Practice': {
+        bn: 'অনুশীলন প্রয়োজন', hi: 'अभ्यास की ज़रूरत', ta: 'பயிற்சி தேவை',
+        mr: 'सरावाची गरज', gu: 'પ્રેક્ટિસની જરૂર', te: 'ప్రాక్టీస్ అవసరం', kn: 'ಅಭ್ಯಾಸ ಅಗತ್ಯ'
+      },
+      "Tomorrow's Bag": {
+        bn: 'আগামীকালের ব্যাগ', hi: 'कल का बैग', ta: 'நாளைய பை',
+        mr: 'उद्याचे दप्तर', gu: 'આવતીકાલનું દફતર', te: 'రేపటి బ్యాగ్', kn: 'ನಾಳಿನ ಬ್ಯಾಗ್'
+      },
+      "What's Needed": {
+        bn: 'কী প্রয়োজন', hi: 'क्या चाहिए', ta: 'என்ன தேவை',
+        mr: 'काय आवश्यक आहे', gu: 'શું જરૂરી છે', te: 'ఏమి కావాలి', kn: 'ಏನು ಬೇಕಾಗಿದೆ'
+      },
+      'Amount / Item': {
+        bn: 'টাকা / জিনিস', hi: 'राशि / सामान', ta: 'தொகை / பொருள்',
+        mr: 'रक्कम / वस्तू', gu: 'રકમ / વસ્તુ', te: 'మొత్తం / వస్తువు', kn: 'ಮೊತ್ತ / ವಸ್ತು'
+      },
+      'Deadline': {
+        bn: 'শেষ তারিখ', hi: 'अंतिम तिथि', ta: 'கடைசி தேதி',
+        mr: 'शेवटची तारीख', gu: 'છેલ્લી તારીખ', te: 'చివరి తేదీ', kn: 'ಕೊನೆಯ ದಿನಾಂಕ'
+      },
+      'Signature Required?': {
+        bn: 'সই লাগবে?', hi: 'हस्ताक्षर चाहिए?', ta: 'கையொப்பம் தேவையா?',
+        mr: 'सही लागेल का?', gu: 'સહી જરૂરી છે?', te: 'సంతకం కావాలా?', kn: 'ಸಹಿ ಅಗತ್ಯವಿದೆಯೇ?'
+      },
+      'Strong Subjects': {
+        bn: 'ভালো বিষয়', hi: 'मजबूत विषय', ta: 'சிறந்த பாடங்கள்',
+        mr: 'उत्तम विषय', gu: 'મજબૂત વિષયો', te: 'బలమైన సబ్జెక్టులు', kn: 'ಉತ್ತಮ ವಿಷಯಗಳು'
+      },
+      'Focus Topic': {
+        bn: 'নজর দেওয়ার বিষয়', hi: 'ध्यान देने का विषय', ta: 'கவனம் செலுத்த வேண்டிய பாடம்',
+        mr: 'लक्ष देण्याचा विषय', gu: 'ધ્યાન આપવાનો વિષય', te: 'దృష్టి పెట్టాల్సిన అంశం', kn: 'ಗಮನ ಕೊಡಬೇಕಾದ ವಿಷಯ'
+      },
+      'One Dinner Question for Parent': {
+        bn: 'রাতে খাবারের টেবিলে প্রশ্ন', hi: 'रात के खाने पर एक सवाल', ta: 'இரவு உணவில் கேட்க ஒரு கேள்வி',
+        mr: 'रात्रीच्या जेवणावेळी विचारायचा प्रश्न', gu: 'રાત્રે જમતી વખતે પૂછવાનો એક પ્રશ્ન', te: 'రాత్రి భోజనంలో అడగాల్సిన ప్రశ్న', kn: 'ರಾತ್ರಿ ಊಟದ ವೇಳೆ ಕೇಳುವ ಪ್ರಶ್ನೆ'
+      },
+      'Parent Asked': {
+        bn: 'আপনি জিজ্ঞাসা করেছিলেন', hi: 'आपने पूछा था', ta: 'நீங்கள் கேட்டது',
+        mr: 'तुम्ही विचारलेला प्रश्न', gu: 'તમે પૂછેલો પ્રશ્ન', te: 'మీరు అడిగిన ప్రశ్న', kn: 'ನೀವು ಕೇಳಿದ ಪ್ರಶ್ನೆ'
+      },
+      'Teacher Answer': {
+        bn: 'শিক্ষকের উত্তর', hi: 'शिक्षक का उत्तर', ta: 'ஆசிரியரின் பதில்',
+        mr: 'शिक्षकांचे उत्तर', gu: 'શિક્ષકનો જવાબ', te: 'టీచర్ సమాధానం', kn: 'ಶಿಕ್ಷಕರ ಉತ್ತರ'
+      },
+      'What to Do at Home': {
+        bn: 'বাড়িতে যা করবেন', hi: 'घर पर क्या करें', ta: 'வீட்டில் என்ன செய்யலாம்',
+        mr: 'घरी काय करावे', gu: 'ઘરે શું કરવું', te: 'ఇంట్లో ఏం చేయాలి', kn: 'ಮನೆಯಲ್ಲಿ ಏನು ಮಾಡಬೇಕು'
+      },
+      'Key Takeaways': {
+        bn: 'মিটিংয়ের মূল কথা', hi: 'मीटिंग की मुख्य बातें', ta: 'கூட்டத்தின் முக்கிய குறிப்புகள்',
+        mr: 'मीटिंगचे मुख्य मुद्दे', gu: 'મીટિંગની મુખ્ય વાતો', te: 'సమావేశం ముఖ్యాంశాలు', kn: 'ಸಭೆಯ ಮುಖ್ಯ ಅಂಶಗಳು'
+      },
+      'Agreed Next Steps': {
+        bn: 'পরবর্তী পদক্ষেপ', hi: 'अगले कदम', ta: 'அடுத்த நடவடிக்கைகள்',
+        mr: 'पुढील पावले', gu: 'આગામી પગલાં', te: 'తదుపరి చర్యలు', kn: 'ಮುಂದಿನ ಕ್ರಮಗಳು'
+      },
+      'Follow-up Date': {
+        bn: 'পরবর্তী তারিখ', hi: 'अगली तारीख', ta: 'அடுத்த சந்திப்பு தேதி',
+        mr: 'पुढील तारीख', gu: 'આગામી તારીખ', te: 'తదుపరి తేదీ', kn: 'ಮುಂದಿನ ದಿನಾಂಕ'
+      }
+    };
+
+    const WORKFLOW_NAME_TRANSLATIONS = {
+      'Attendance': {
+        bn: 'উপস্থিতি', hi: 'उपस्थिति', ta: 'வருகைப்பதிவு',
+        mr: 'उपस्थिती', gu: 'હાજરી', te: 'హాజరు', kn: 'ಹಾಜರಾತಿ'
+      },
+      'Daily Pulse': {
+        bn: 'দৈনিক আপডেট', hi: 'दैनिक अपडेट', ta: 'தினசரி தகவல்',
+        mr: 'दैनंदिन अपडेट', gu: 'દૈનિક અપડેટ', te: 'రోజువారీ అప్‌డేట్', kn: 'ದೈನಂದಿನ ಅಪ್‌ಡೇಟ್'
+      },
+      'Circular / Fee Notice': {
+        bn: 'নোটিশ ও ফি', hi: 'सूचना और फीस', ta: 'அறிவிப்பு & கட்டணம்',
+        mr: 'सूचना आणि फी', gu: 'સૂચના અને ફી', te: 'నోటీసు & ఫీజు', kn: 'ಸೂಚನೆ ಮತ್ತು ಶುಲ್ಕ'
+      },
+      'Report Card / Test Note': {
+        bn: 'পরীক্ষার রিপোর্ট', hi: 'परीक्षा रिपोर्ट', ta: 'தேர்வு அறிக்கை',
+        mr: 'परीक्षा अहवाल', gu: 'પરીક્ષા રિપોર્ટ', te: 'పరీక్ష నివేదిక', kn: 'ಪರೀಕ್ಷಾ ವರದಿ'
+      },
+      'Parent Q&A Reply': {
+        bn: 'শিক্ষকের উত্তর', hi: 'शिक्षक का जवाब', ta: 'ஆசிரியரின் பதில்',
+        mr: 'शिक्षकांचे उत्तर', gu: 'શિક્ષકનો જવાબ', te: 'టీచర్ సమాధానం', kn: 'ಶಿಕ್ಷಕರ ಉತ್ತರ'
+      },
+      'PTM Summary': {
+        bn: 'পিটিএম সারাংশ', hi: 'पीटीएम सारांश', ta: 'PTM சுருக்கம்',
+        mr: 'पीटीएम सारांश', gu: 'PTM સારાંશ', te: 'PTM సారాంశం', kn: 'PTM ಸಾರಾಂಶ'
+      }
+    };
+
+    // High-accuracy phrase & educational vocabulary map (English -> all 7 languages)
+    const EN_TO_NATIVE_PHRASES = [
+      {
+        match: /fever/i,
+        bn: 'জ্বর থাকার কারণে।', hi: 'बुखार के कारण।', ta: 'காய்ச்சல் காரணமாக.',
+        mr: 'तापामुळे.', gu: 'તાવને કારણે.', te: 'జ్వరం కారణంగా.', kn: 'ಜ್ವರದ ಕಾರಣ.'
+      },
+      {
+        match: /school bus/i,
+        bn: 'স্কুল বাস দেরিতে আসার কারণে।', hi: 'स्कूल बस देर से आने के कारण।', ta: 'பள்ளி பேருந்து தாமதமானதால்.',
+        mr: 'शाळेची बस उशिरा आल्यामुळे.', gu: 'સ્કૂલ બસ મોડી પડવાને કારણે.', te: 'స్కూల్ బస్సు ఆలస్యం కావడం వల్ల.', kn: 'ಶಾಲಾ ಬಸ್ ತಡವಾದ ಕಾರಣ.'
+      },
+      {
+        match: /water cycle diagram clearly/i,
+        bn: 'আজ বিজ্ঞান ক্লাসে জলচক্রের ছবি খুব সুন্দর করে বুঝিয়ে বলেছে।',
+        hi: 'आज विज्ञान की कक्षा में जल चक्र का चित्र बहुत अच्छे से समझाया।',
+        ta: 'இன்று அறிவியல் வகுப்பில் நீர் சுழற்சி படத்தை தெளிவாக விளக்கினார்.',
+        mr: 'आज विज्ञान वर्गात जलचक्राची आकृती खूप छान समजावून सांगितली.',
+        gu: 'આજે વિજ્ઞાનના વર્ગમાં જળચક્રની આકૃતિ ખૂબ સારી રીતે સમજાવી.',
+        te: 'ఈరోజు సైన్స్ క్లాసులో నీటి చక్రం చిత్రాన్ని స్పష్టంగా వివరించాడు.',
+        kn: 'ಇಂದು ವಿಜ್ಞಾನ ತರಗತಿಯಲ್ಲಿ ಜಲಚಕ್ರದ ಚಿತ್ರವನ್ನು ಸ್ಪಷ್ಟವಾಗಿ ವಿವರಿಸಿದರು.'
+      },
+      {
+        match: /struggling with fractions addition/i,
+        bn: 'ভগ্নাংশের যোগে একটু অসুবিধা হচ্ছে — প্রতিদিন ১০ মিনিট অনুশীলন প্রয়োজন।',
+        hi: 'भिन्न (fractions) के जोड़ में थोड़ी कठिनाई है — रोज़ 10 मिनट अभ्यास ज़रूरी है।',
+        ta: 'பின்ன கூட்டலில் சிறிது சிரமம் உள்ளது — தினமும் 10 நிமிடம் பயிற்சி தேவை.',
+        mr: 'अपूर्णांकांच्या बेरजेत थोडी अडचण येत आहे — रोज १० मिनिटे सराव आवश्यक आहे.',
+        gu: 'અપૂર્ણાંકના સરવાળામાં થોડી મુશ્કેલી પડે છે — રોજ ૧૦ મિનિટ પ્રેક્ટિસ જરૂરી છે.',
+        te: 'భిన్నాల కూడికలో కొంచెం ఇబ్బంది ఉంది — రోజూ 10 నిమిషాల ప్రాక్టీస్ అవసరం.',
+        kn: 'ಭಿನ್ನರಾಶಿಗಳ ಕೂಡಿಸುವಿಕೆಯಲ್ಲಿ ಸ್ವಲ್ಪ ಕಷ್ಟವಿದೆ — ದಿನಕ್ಕೆ 10 ನಿಮಿಷ ಅಭ್ಯಾಸ ಬೇಕು.'
+      },
+      {
+        match: /science chart paper and colour pencils/i,
+        bn: 'বিজ্ঞানের চার্ট পেপার এবং রঙ পেন্সিল।',
+        hi: 'विज्ञान का चार्ट पेपर और रंगीन पेंसिल।',
+        ta: 'அறிவியல் சார்ட் பேப்பர் மற்றும் கலர் பென்சில்கள்.',
+        mr: 'विज्ञानाचा चार्ट पेपर आणि रंगीत पेन्सिल.',
+        gu: 'વિજ્ઞાનનું ચાર્ટ પેપર અને રંગીન પેન્સિલ.',
+        te: 'సైన్స్ చార్ట్ పేపర్ మరియు కలర్ పెన్సిల్స్.',
+        kn: 'ವಿಜ್ಞಾನದ ಚಾರ್ಟ್ ಪೇಪರ್ ಮತ್ತು ಬಣ್ಣದ ಪೆನ್ಸಿಲ್‌ಗಳು.'
+      },
+      {
+        match: /science museum educational trip/i,
+        bn: 'ক্লাস 4B-এর সায়েন্স মিউজিয়াম শিক্ষামূলক ভ্রমণ',
+        hi: 'कक्षा 4B की साइंस म्यूज़ियम शैक्षिक यात्रा',
+        ta: 'வகுப்பு 4B அறிவியல் அருங்காட்சியக கல்விச் சுற்றுலா',
+        mr: 'इयत्ता 4B ची सायन्स म्युझियम शैक्षणिक सहल',
+        gu: 'ધોરણ 4B નો સાયન્સ મ્યુઝિયમ શૈક્ષણિક પ્રવાસ',
+        te: 'తరగతి 4B సైన్స్ మ్యూజియం విద్యా పర్యటన',
+        kn: 'ತರಗತಿ 4B ವಿಜ್ಞಾನ ವಸ್ತುಸಂಗ್ರಹಾಲಯದ ಶೈಕ್ಷಣಿಕ ಪ್ರವಾಸ'
+      },
+      {
+        match: /350.*envelope/i,
+        bn: 'নাম লেখা খামে ₹৩৫০ টাকা',
+        hi: 'नाम लिखे लिफाफे में ₹350',
+        ta: 'பெயர் எழுதிய உறையில் ₹350',
+        mr: 'नाव लिहिलेल्या पाकिटात ₹350',
+        gu: 'નામ લખેલા કવરમાં ₹350',
+        te: 'పేరు రాసిన కవర్‌లో ₹350',
+        kn: 'ಹೆಸರು ಬರೆದ ಕವರ್‌ನಲ್ಲಿ ₹350'
+      },
+      {
+        match: /this friday/i,
+        bn: 'এই শুক্রবার (৪ ডিসেম্বর)',
+        hi: 'इस शुक्रवार (4 दिसंबर)',
+        ta: 'இந்த வெள்ளிக்கிழமை (டிசம்பர் 4)',
+        mr: 'या शुक्रवारी (४ डिसेंबर)',
+        gu: 'આ શુક્રવારે (૪ ડિસેમ્બર)',
+        te: 'ఈ శుక్రవారం (డిసెంబర్ 4)',
+        kn: 'ಈ ಶುಕ್ರವಾರ (ಡಿಸೆಂಬರ್ 4)'
+      },
+      {
+        match: /sign page 14 of school diary/i,
+        bn: 'হ্যাঁ — স্কুল ডায়েরির ১৪ নম্বর পাতায় সই করতে হবে',
+        hi: 'हाँ — स्कूल डायरी के पेज 14 पर हस्ताक्षर करें',
+        ta: 'ஆம் — பள்ளி நாட்குறிப்பின் 14-ஆம் பக்கத்தில் கையொப்பம் இடவும்',
+        mr: 'हो — शाळेच्या डायरीतील पान १४ वर सही करा',
+        gu: 'હા — શાળાની ડાયરીના પાના નંબર ૧૪ પર સહી કરો',
+        te: 'అవును — స్కూల్ డైరీ 14వ పేజీలో సంతకం చేయండి',
+        kn: 'ಹೌದು — ಶಾಲೆಯ ಡೈರಿಯ 14ನೇ ಪುಟದಲ್ಲಿ ಸಹಿ ಮಾಡಿ'
+      },
+      {
+        match: /environmental science.*english reading/i,
+        bn: 'পরিবেশ বিজ্ঞান (১৮/২০) এবং ইংরেজি পড়া',
+        hi: 'पर्यावरण विज्ञान (18/20) और अंग्रेज़ी पढ़ना',
+        ta: 'சுற்றுச்சூழல் அறிவியல் (18/20) மற்றும் ஆங்கில வாசிப்பு',
+        mr: 'परिसर अभ्यास (१८/२०) आणि इंग्रजी वाचन',
+        gu: 'પર્યાવરણ વિજ્ઞાન (૧૮/૨૦) અને અંગ્રેજી વાંચન',
+        te: 'పర్యావరణ విజ్ఞానం (18/20) మరియు ఇంగ్లీష్ రీడింగ్',
+        kn: 'ಪರಿಸರ ವಿಜ್ಞಾನ (18/20) ಮತ್ತು ಇಂಗ್ಲಿಷ್ ಓದುವಿಕೆ'
+      },
+      {
+        match: /fractions and simple word problems/i,
+        bn: 'ভগ্নাংশ এবং সহজ অঙ্কের সমস্যা',
+        hi: 'भिन्न (Fractions) और सरल शब्द समस्याएं',
+        ta: 'பின்னங்கள் மற்றும் எளிய கணக்குகள்',
+        mr: 'अपूर्णांक आणि सोपी शाब्दिक उदाहरणे',
+        gu: 'અપૂર્ણાંક અને સરળ વ્યવહારુ દાખલા',
+        te: 'భిన్నాలు మరియు సులభమైన పద లెక్కలు',
+        kn: 'ಭಿನ್ನರಾಶಿಗಳು ಮತ್ತು ಸರಳ ಪದ ಸಮಸ್ಯೆಗಳು'
+      },
+      {
+        match: /rainwater turn into clouds/i,
+        bn: 'আরভকে জিজ্ঞাসা করুন: "বৃষ্টির জল কীভাবে মেঘ হয়ে যায়?"',
+        hi: 'आरव से पूछें: "बारिश का पानी बादल कैसे बनता है?"',
+        ta: 'ஆரவிடம் கேளுங்கள்: "மழைநீர் எப்படி மேகமாக மாறுகிறது?"',
+        mr: 'आरवला विचारा: "पावसाच्या पाण्याचे ढग कसे बनतात?"',
+        gu: 'આરવને પૂછો: "વરસાદનું પાણી વાદળ કેવી રીતે બને છે?"',
+        te: 'ఆరవ్‌ను అడగండి: "వర్షపు నీరు మేఘాలుగా ఎలా మారుతుంది?"',
+        kn: 'ಆರವ್‌ನನ್ನು ಕೇಳಿ: "ಮಳೆನೀರು ಮೋಡಗಳಾಗಿ ಹೇಗೆ ಬದಲಾಗುತ್ತದೆ?"'
+      },
+      {
+        match: /creative short poem in english/i,
+        bn: 'ইংরেজি ক্লাসে খুব সুন্দর একটি ছোট কবিতা লিখেছে।',
+        hi: 'अंग्रेज़ी की कक्षा में एक बहुत सुंदर छोटी कविता लिखी।',
+        ta: 'ஆங்கில வகுப்பில் ஒரு அழகான சிறிய கவிதை எழுதினார்.',
+        mr: 'इंग्रजी वर्गात एक खूप सुंदर छोटी कविता लिहिली.',
+        gu: 'અંગ્રેજી વર્ગમાં એક ખૂબ સરસ નાની કવિતા લખી.',
+        te: 'ఇంగ్లీష్ క్లాసులో ఒక అందమైన చిన్న కవిత రాసింది.',
+        kn: 'ಇಂಗ್ಲಿಷ್ ತರಗತಿಯಲ್ಲಿ ಒಂದು ಸುಂದರವಾದ ಸಣ್ಣ ಕವಿತೆ ಬರೆದಿದ್ದಾರೆ.'
+      },
+      {
+        match: /english spelling of silent-letter/i,
+        bn: 'ইংরেজি বানান (silent-letter words) অনুশীলন প্রয়োজন।',
+        hi: 'अंग्रेज़ी की वर्तनी (silent-letter words) का अभ्यास ज़रूरी है।',
+        ta: 'ஆங்கில எழுத்துப்பிழை (silent-letter words) பயிற்சி தேவை.',
+        mr: 'इंग्रजी स्पेलिंग (silent-letter words) चा सराव आवश्यक आहे.',
+        gu: 'અંગ્રેજી સ્પેલિંગ (silent-letter words) ની પ્રેક્ટિસ જરૂરી છે.',
+        te: 'ఇంగ్లీష్ స్పెల్లింగ్ (silent-letter words) ప్రాక్టీస్ అవసరం.',
+        kn: 'ಇಂಗ್ಲಿಷ್ ಸ್ಪೆಲ್ಲಿಂಗ್ (silent-letter words) ಅಭ್ಯಾಸ ಅಗತ್ಯ.'
+      },
+      {
+        match: /geometry box and cursive/i,
+        bn: 'জ্যামিতি বক্স এবং হাতের লেখার খাতা।',
+        hi: 'ज्योमेट्री बॉक्स और सुलेख की किताब।',
+        ta: 'ஜியோமெட்ரி பாக்ஸ் மற்றும் கையெழுத்து புத்தகம்.',
+        mr: 'कंपास पेटी आणि सुंदर अक्षर लेखन वही.',
+        gu: 'કંપાસ બોક્સ અને સુલેખનની ચોપડી.',
+        te: 'జామెట్రీ బాక్స్ మరియు చేతిరాత పుస్తకం.',
+        kn: 'ಜ್ಯಾಮಿತಿ ಬಾಕ್ಸ್ ಮತ್ತು ಕೈಬರಹದ ಪುಸ್ತಕ.'
+      },
+      {
+        match: /mathematics \(19\/20\)/i,
+        bn: 'গণিত (১৯/২০) এবং আঁকা',
+        hi: 'गणित (19/20) और चित्रकला',
+        ta: 'கணிதம் (19/20) மற்றும் ஓவியம்',
+        mr: 'गणित (१९/२०) आणि चित्रकला',
+        gu: 'ગણિત (૧૯/૨૦) અને ચિત્રકલા',
+        te: 'గణితం (19/20) మరియు చిత్రలేఖనం',
+        kn: 'ಗಣಿತ (19/20) ಮತ್ತು ಚಿತ್ರಕಲೆ'
+      },
+      {
+        match: /speaking loudly during class presentations/i,
+        bn: 'ক্লাসে সবার সামনে জোরে ও আত্মবিশ্বাসের সাথে বলা',
+        hi: 'कक्षा में सबके सामने स्पष्ट और तेज़ आवाज़ में बोलना',
+        ta: 'வகுப்பில் அனைவர் முன்னாலும் தெளிவாக சத்தமாகப் பேசுதல்',
+        mr: 'वर्गात सर्वांसमोर मोठ्याने आणि आत्मविश्वासाने बोलणे',
+        gu: 'વર્ગમાં બધાની સામે મોટા અવાજે અને આત્મવિશ્વાસથી બોલવું',
+        te: 'తరగతిలో అందరి ముందు స్పష్టంగా గట్టిగా మాట్లాడటం',
+        kn: 'ತರಗತಿಯಲ್ಲಿ ಎಲ್ಲರ ಮುಂದೆ ಸ್ಪಷ್ಟವಾಗಿ ಮತ್ತು ಧೈರ್ಯವಾಗಿ ಮಾತನಾಡುವುದು'
+      },
+      {
+        match: /read her new poem aloud/i,
+        bn: 'রাতে খাবারের সময় মীরাকে ওর নতুন কবিতাটি শোনাতে বলুন!',
+        hi: 'रात के खाने पर मीरा से उसकी नई कविता सुनने के लिए कहें!',
+        ta: 'இரவு உணவின் போது மீராவின் புதிய கவிதையைப் பாடச் சொல்லி கேளுங்கள்!',
+        mr: 'रात्रीच्या जेवणावेळी मीराला तिची नवीन कविता म्हणून दाखवायला सांगा!',
+        gu: 'રાત્રે જમતી વખતે મીરાને તેની નવી કવિતા સંભળાવવા કહો!',
+        te: 'రాత్రి భోజన సమయంలో మీరాను తన కొత్త కవిత వినిపించమని అడగండి!',
+        kn: 'ರಾತ್ರಿ ಊಟದ ಸಮಯದಲ್ಲಿ ಮೀರಾಳ ಹೊಸ ಕವಿತೆಯನ್ನು ಓದಲು ಹೇಳಿ!'
+      },
+      {
+        match: /morning assembly pledge/i,
+        bn: 'সকালের অ্যাসেম্বলিতে খুব সুন্দর উৎসাহের সাথে শপথবাক্য পাঠ করেছে।',
+        hi: 'सुबह की असेंबली में बहुत उत्साह के साथ प्रतिज्ञा का नेतृत्व किया।',
+        ta: 'காலை வழிபாட்டுக் கூட்டத்தில் உற்சாகமாக உறுதிமொழி எடுத்தார்.',
+        mr: 'सकाळच्या परिपाठात खूप उत्साहाने प्रतिज्ञा म्हटली.',
+        gu: 'સવારની પ્રાર્થના સભામાં ખૂબ ઉત્સાહથી પ્રતિજ્ઞા લેવડાવી.',
+        te: 'ఉదయం అసెంబ్లీలో ఎంతో ఉత్సాహంగా ప్రతిజ్ఞ చేయించాడు.',
+        kn: 'ಬೆಳಗಿನ ಪ್ರಾರ್ಥನೆಯಲ್ಲಿ ಬಹಳ ಉತ್ಸಾಹದಿಂದ ಪ್ರತಿಜ್ಞಾವಿಧಿ ಬೋಧಿಸಿದರು.'
+      },
+      {
+        match: /multiplication tables of 7 and 8/i,
+        bn: '৭ এবং ৮-এর নামতা অনুশীলন প্রয়োজন।',
+        hi: '7 और 8 के पहाड़ों का अभ्यास ज़रूरी है।',
+        ta: '7 மற்றும் 8-ஆம் வாய்ப்பாடு பயிற்சி தேவை.',
+        mr: '७ आणि ८ चे पाढे सराव करणे आवश्यक आहे.',
+        gu: '૭ અને ૮ ના ઘડિયાની પ્રેક્ટિસ જરૂરી છે.',
+        te: '7 మరియు 8 ఎక్కాల ప్రాక్టీస్ అవసరం.',
+        kn: '7 ಮತ್ತು 8ರ ಮಗ್ಗಿಗಳ ಅಭ್ಯಾಸ ಅಗತ್ಯ.'
+      },
+      {
+        match: /sports uniform, white shoes/i,
+        bn: 'স্পোর্টস ইউনিফর্ম, সাদা জুতো এবং জলের বোতল।',
+        hi: 'स्पोर्ट्स यूनिफॉर्म, सफेद जूते और पानी की बोतल।',
+        ta: 'விளையாட்டு சீருடை, வெள்ளை காலணிகள் மற்றும் தண்ணீர் பாட்டில்.',
+        mr: 'स्पोर्ट्स गणवेश, पांढरे बूट आणि पाण्याची बाटली.',
+        gu: 'સ્પોર્ટ્સ યુનિફોર્મ, સફેદ બૂટ અને પાણીની બોટલ.',
+        te: 'స్పోర్ట్స్ యూనిఫాం, తెల్ల బూట్లు మరియు నీటి సీసా.',
+        kn: 'ಕ್ರೀಡಾ ಸಮವಸ್ತ್ರ, ಬಿಳಿ ಶೂಗಳು ಮತ್ತು ನೀರಿನ ಬಾಟಲಿ.'
+      },
+      {
+        match: /annual sports day house t-shirt/i,
+        bn: 'বার্ষিক ক্রীড়া দিবসের হাউস টি-শার্ট',
+        hi: 'वार्षिक खेल दिवस की हाउस टी-शर्ट',
+        ta: 'ஆண்டு விளையாட்டு விழா ஹவுஸ் டி-சர்ட்',
+        mr: 'वार्षिक क्रीडा दिनाचा हाऊस टी-शर्ट',
+        gu: 'વાર્ષિક રમતોત્સવનું હાઉસ ટી-શર્ટ',
+        te: 'వార్షిక క్రీడా దినోత్సవ హౌస్ టీ-షర్ట్',
+        kn: 'ವಾರ್ಷಿಕ ಕ್ರೀಡಾ ದಿನದ ಹೌಸ್ ಟಿ-ಶರ್ಟ್'
+      },
+      {
+        match: /next wednesday/i,
+        bn: 'আগামী বুধবার',
+        hi: 'अगले बुधवार तक',
+        ta: 'அடுத்த புதன்கிழமைக்குள்',
+        mr: 'पुढील बुधवारपर्यंत',
+        gu: 'આવતા બુધવાર સુધી',
+        te: 'వచ్చే బుధవారం లోపు',
+        kn: 'ಮುಂದಿನ ಬುಧವಾರದೊಳಗೆ'
+      },
+      {
+        match: /yellow consent slip/i,
+        bn: 'হ্যাঁ — হলুদ সম্মতিপত্রে সই করতে হবে',
+        hi: 'हाँ — पीले सहमति पत्र पर हस्ताक्षर करें',
+        ta: 'ஆம் — மஞ்சள் ஒப்புதல் படிவத்தில் கையொப்பம் இடவும்',
+        mr: 'हो — पिवळ्या संमतीपत्रावर सही करा',
+        gu: 'હા — પીળા સંમતિ પત્ર પર સહી કરો',
+        te: 'అవును — పసుపు అనుమతి పత్రంపై సంతకం చేయండి',
+        kn: 'ಹೌದು — ಹಳದಿ ಒಪ್ಪಿಗೆ ಪತ್ರದಲ್ಲಿ ಸಹಿ ಮಾಡಿ'
+      },
+      {
+        match: /medical leave|health comes first/i,
+        bn: 'কোনো চিন্তা নেই, শরীর আগে। তিনদিনের অসুস্থতার ছুটি মঞ্জুর করা হয়েছে।',
+        hi: 'चिंता की कोई बात नहीं, सेहत सबसे पहले है। तीन दिन की मेडिकल छुट्टी दर्ज कर ली है।',
+        ta: 'கவலைப்பட வேண்டாம், உடல்நலம் தான் முக்கியம். மூன்று நாள் மருத்துவ விடுப்பு பதிவு செய்யப்பட்டுள்ளது.',
+        mr: 'काळजी करू नका, आरोग्य प्रथम आहे. तीन दिवसांची आजारपणाची रजा नोंदवली आहे.',
+        gu: 'ચિંતા કરશો નહીં, તબિયત પહેલા છે. ત્રણ દિવસની મેડિકલ રજા નોંધી લીધી છે.',
+        te: 'చింతించకండి, ఆరోగ్యం ముఖ్యం. మూడు రోజుల మెడికల్ సెలవు నమోదు చేశాను.',
+        kn: 'ಚಿಂತಿಸಬೇಡಿ, ಆರೋಗ್ಯವೇ ಮುಖ್ಯ. ಮೂರು ದಿನಗಳ ವೈದ್ಯಕೀಯ ರಜೆ ದಾಖಲಿಸಲಾಗಿದೆ.'
+      },
+      {
+        match: /revise pages 42 and 43/i,
+        bn: 'সুস্থ হলে বাড়িতে অঙ্কের বইয়ের ৪২ ও ৪৩ পাতা ১৫ মিনিট দেখিয়ে দেবেন।',
+        hi: 'ठीक होने पर घर में गणित की किताब के पेज 42 और 43 का 15 मिनट अभ्यास करवाएं।',
+        ta: 'குணமானதும் வீட்டில் கணிதப் புத்தகத்தின் 42, 43 பக்கங்களை 15 நிமிடம் பார்க்கவும்.',
+        mr: 'बरे झाल्यावर घरी गणिताच्या पुस्तकातील पान ४२ व ४३ पंधरा मिनिटे सराव करून घ्या.',
+        gu: 'સારું થયા પછી ઘરે ગણિતની ચોપડીના પાના ૪૨ અને ૪૩ નો ૧૫ મિનિટ અભ્યાસ કરાવજો.',
+        te: 'కోలుకున్న తర్వాత ఇంట్లో గణితం పుస్తకం 42, 43 పేజీలు 15 నిమిషాలు చూడండి.',
+        kn: 'ಗುಣಮುಖರಾದ ಮೇಲೆ ಮನೆಯಲ್ಲಿ ಗಣಿತ ಪುಸ್ತಕದ 42 ಮತ್ತು 43ನೇ ಪುಟಗಳನ್ನು 15 ನಿಮಿಷ ಅಭ್ಯಾಸ ಮಾಡಿಸಿ.'
+      },
+      {
+        match: /fee receipt copy|no late fine/i,
+        bn: 'হ্যাঁ, শুক্রবার সকালের মধ্যে ফি রসিদের কপি পাঠিয়ে দেবেন, কোনো জরিমানা লাগবে না।',
+        hi: 'हाँ, शुक्रवार सुबह तक फीस की रसीद की कॉपी भेज दें, कोई लेट फाइन नहीं लगेगा।',
+        ta: 'ஆம், வெள்ளிக்கிழமை காலைக்குள் கட்டண ரசீது நகலை அனுப்பவும், தாமதக் கட்டணம் இல்லை.',
+        mr: 'हो, शुक्रवार सकाळपर्यंत फी पावतीची प्रत पाठवा, कोणताही दंड लागणार नाही.',
+        gu: 'હા, શુક્રવાર સવાર સુધીમાં ફી રસીદની નકલ મોકલી દેજો, કોઈ દંડ નહીં લાગે.',
+        te: 'అవును, శుక్రవారం ఉదయం లోపు ఫీజు రసీదు కాపీ పంపండి, ఆలస్య రుసుము లేదు.',
+        kn: 'ಹೌದು, ಶುಕ್ರವಾರ ಬೆಳಿಗ್ಗೆಯೊಳಗೆ ಫೀಸ್ ರಸೀದಿ ಪ್ರತಿ ಕಳುಹಿಸಿ, ಯಾವುದೇ ದಂಡವಿಲ್ಲ.'
+      },
+      {
+        match: /very curious in science.*fractions/i,
+        bn: 'স্বাগতম! আরভ বিজ্ঞানে খুব আগ্রহী এবং বন্ধুদের সাহায্য করে। এখন অঙ্কে ভগ্নাংশ শিখছি — বাড়িতে রোজ ১০ মিনিট অভ্যাস করলে আত্মবিশ্বাস বাড়বে।',
+        hi: 'स्वागत है! आरव विज्ञान में बहुत जिज्ञासु है। अभी गणित में भिन्न (fractions) पर काम कर रहे हैं — घर पर रोज़ 10 मिनट अभ्यास से आत्मविश्वास बढ़ेगा।',
+        ta: 'வரவேற்கிறோம்! ஆரவ் அறிவியலில் மிகவும் ஆர்வமாக உள்ளார். இப்போது கணிதத்தில் பின்னங்கள் படிக்கிறோம் — வீட்டில் தினமும் 10 நிமிடம் பயிற்சி உதவும்.',
+        mr: 'स्वागत आहे! आरव विज्ञानात खूप उत्सुक आहे. सध्या गणितात अपूर्णांकांवर काम सुरू आहे — घरी रोज १० मिनिटे सराव केल्यास आत्मविश्वास वाढेल.',
+        gu: 'સ્વાગત છે! આરવ વિજ્ઞાનમાં ખૂબ જિજ્ઞાસુ છે. અત્યારે ગણિતમાં અપૂર્ણાંક શીખી રહ્યા છીએ — ઘરે રોજ ૧૦ મિનિટ પ્રેક્ટિસથી આત્મવિશ્વાસ વધશે.',
+        te: 'స్వాగతం! ఆరవ్ సైన్స్‌లో చాలా ఆసక్తిగా ఉంటాడు. ప్రస్తుతం గణితంలో భిన్నాలపై పని చేస్తున్నాము — ఇంట్లో రోజూ 10 నిమిషాల ప్రాక్టీస్ సహాయపడుతుంది.',
+        kn: 'ಸ್ವಾಗತ! ಆರವ್ ವಿಜ್ಞಾನದಲ್ಲಿ ತುಂಬಾ ಆಸಕ್ತಿ ಹೊಂದಿದ್ದಾನೆ. ಈಗ ಗಣಿತದಲ್ಲಿ ಭಿನ್ನರಾಶಿ ಕಲಿಯುತ್ತಿದ್ದೇವೆ — ಮನೆಯಲ್ಲಿ ದಿನಕ್ಕೆ 10 ನಿಮಿಷ ಅಭ್ಯಾಸದಿಂದ ಆತ್ಮವಿಶ್ವಾಸ ಹೆಚ್ಚುತ್ತದೆ.'
+      }
+    ];
+
+    // Word-level fallback vocabulary for brand-new custom teacher dictations (all 7 languages)
+    const WORD_GLOSSARY = {
+      bn: {
+        'fractions': 'ভগ্নাংশ', 'fraction': 'ভগ্নাংশ', 'math': 'অঙ্ক', 'maths': 'অঙ্ক', 'mathematics': 'গণিত',
+        'science': 'বিজ্ঞান', 'physics': 'পদার্থবিদ্যা', 'chemistry': 'রসায়ন', 'english': 'ইংরেজি', 'language': 'ভাষা',
+        'reading': 'পড়া', 'writing': 'লেখা', 'spelling': 'বানান', 'homework': 'হোমওয়ার্ক', 'practice': 'অনুশীলন',
+        'tomorrow': 'আগামীকাল', 'friday': 'শুক্রবার', 'monday': 'সোমবার', 'diary': 'স্কুল ডায়েরি', 'signature': 'সই',
+        'rupees': 'টাকা', 'fee': 'ফি', 'notebook': 'খাতা', 'chart paper': 'চার্ট পেপার', 'speaking up': 'কথা বলা',
+        'confident': 'আত্মবিশ্বাসী', 'tables': 'নামতা', 'test': 'পরীক্ষা'
+      },
+      hi: {
+        'fractions': 'भिन्न', 'fraction': 'भिन्न', 'math': 'गणित', 'maths': 'गणित', 'mathematics': 'गणित',
+        'science': 'विज्ञान', 'physics': 'भौतिकी', 'chemistry': 'रसायन', 'english': 'अंग्रेज़ी', 'language': 'भाषा',
+        'reading': 'पढ़ना', 'writing': 'लेखन', 'spelling': 'वर्तनी', 'homework': 'होमवर्क', 'practice': 'अभ्यास',
+        'tomorrow': 'कल', 'friday': 'शुक्रवार', 'monday': 'सोमवार', 'diary': 'स्कूल डायरी', 'signature': 'हस्ताक्षर',
+        'rupees': 'रुपये', 'fee': 'फीस', 'notebook': 'कॉपी', 'chart paper': 'चार्ट पेपर', 'speaking up': 'खुलकर बोलना',
+        'confident': 'आत्मविश्वासी', 'tables': 'पहाड़े', 'test': 'परीक्षा'
+      },
+      ta: {
+        'fractions': 'பின்னங்கள்', 'fraction': 'பின்னம்', 'math': 'கணிதம்', 'maths': 'கணிதம்', 'mathematics': 'கணிதம்',
+        'science': 'அறிவியல்', 'physics': 'இயற்பியல்', 'chemistry': 'வேதியியல்', 'english': 'ஆங்கிலம்', 'language': 'மொழி',
+        'reading': 'வாசிப்பு', 'writing': 'எழுத்து', 'spelling': 'எழுத்துப்பிழை', 'homework': 'வீட்டுப்பாடம்', 'practice': 'பயிற்சி',
+        'tomorrow': 'நாளை', 'friday': 'வெள்ளிக்கிழமை', 'monday': 'திங்கட்கிழமை', 'diary': 'நாட்குறிப்பு', 'signature': 'கையொப்பம்',
+        'rupees': 'ரூபாய்', 'fee': 'கட்டணம்', 'notebook': 'நோட்டு', 'chart paper': 'சார்ட் பேப்பர்', 'speaking up': 'பேசுதல்',
+        'confident': 'நம்பிக்கை', 'tables': 'வாய்ப்பாடு', 'test': 'தேர்வு'
+      },
+      mr: {
+        'fractions': 'अपूर्णांक', 'fraction': 'अपूर्णांक', 'math': 'गणित', 'maths': 'गणित', 'mathematics': 'गणित',
+        'science': 'विज्ञान', 'physics': 'भौतिकशास्त्र', 'chemistry': 'रसायनशास्त्र', 'english': 'इंग्रजी', 'language': 'भाषा',
+        'reading': 'वाचन', 'writing': 'लेखन', 'spelling': 'स्पेलिंग', 'homework': 'गृहपाठ', 'practice': 'सराव',
+        'tomorrow': 'उद्या', 'friday': 'शुक्रवार', 'monday': 'सोमवार', 'diary': 'डायरी', 'signature': 'सही',
+        'rupees': 'रुपये', 'fee': 'फी', 'notebook': 'वही', 'chart paper': 'चार्ट पेपर', 'speaking up': 'बोलणे',
+        'confident': 'आत्मविश्वास', 'tables': 'पाढे', 'test': 'परीक्षा'
+      },
+      gu: {
+        'fractions': 'અપૂર્ણાંક', 'fraction': 'અપૂર્ણાંક', 'math': 'ગણિત', 'maths': 'ગણિત', 'mathematics': 'ગણિત',
+        'science': 'વિજ્ઞાન', 'physics': 'ભૌતિકશાસ્ત્ર', 'chemistry': 'રસાયણશાસ્ત્ર', 'english': 'અંગ્રેજી', 'language': 'ભાષા',
+        'reading': 'વાંચન', 'writing': 'લેખન', 'spelling': 'સ્પેલિંગ', 'homework': 'હોમવર્ક', 'practice': 'પ્રેક્ટિસ',
+        'tomorrow': 'આવતીકાલે', 'friday': 'શુક્રવાર', 'monday': 'સોમવાર', 'diary': 'ડાયરી', 'signature': 'સહી',
+        'rupees': 'રૂપિયા', 'fee': 'ફી', 'notebook': 'નોટબુક', 'chart paper': 'ચાર્ટ પેપર', 'speaking up': 'બોલવું',
+        'confident': 'આત્મવિશ્વાસ', 'tables': 'ઘડિયા', 'test': 'પરીક્ષા'
+      },
+      te: {
+        'fractions': 'భిన్నాలు', 'fraction': 'భిన్నం', 'math': 'గణితం', 'maths': 'గణితం', 'mathematics': 'గణితం',
+        'science': 'సైన్స్', 'physics': 'భౌతిక శాస్త్రం', 'chemistry': 'రసాయన శాస్త్రం', 'english': 'ఇంగ్లీష్', 'language': 'భాష',
+        'reading': 'చదవడం', 'writing': 'రాయడం', 'spelling': 'స్పెల్లింగ్', 'homework': 'హోంవర్క్', 'practice': 'ప్రాక్టీస్',
+        'tomorrow': 'రేపు', 'friday': 'శుక్రవారం', 'monday': 'సోమవారం', 'diary': 'డైరీ', 'signature': 'సంతకం',
+        'rupees': 'రూపాయలు', 'fee': 'ఫీజు', 'notebook': 'నోట్‌బుక్', 'chart paper': 'చార్ట్ పేపర్', 'speaking up': 'మాట్లాడటం',
+        'confident': 'ఆత్మవిశ్వాసం', 'tables': 'ఎక్కాలు', 'test': 'పరీక్ష'
+      },
+      kn: {
+        'fractions': 'ಭಿನ್ನರಾಶಿ', 'fraction': 'ಭಿನ್ನರಾಶಿ', 'math': 'ಗಣಿತ', 'maths': 'ಗಣಿತ', 'mathematics': 'ಗಣಿತ',
+        'science': 'ವಿಜ್ಞಾನ', 'physics': 'ಭೌತಶಾಸ್ತ್ರ', 'chemistry': 'ರಸಾಯನಶಾಸ್ತ್ರ', 'english': 'ಇಂಗ್ಲಿಷ್', 'language': 'ಭಾಷೆ',
+        'reading': 'ಓದು', 'writing': 'ಬರಹ', 'spelling': 'ಸ್ಪೆಲ್ಲಿಂಗ್', 'homework': 'ಹೋಂವರ್ಕ್', 'practice': 'ಅಭ್ಯಾಸ',
+        'tomorrow': 'ನಾಳೆ', 'friday': 'ಶುಕ್ರವಾರ', 'monday': 'ಸೋಮವಾರ', 'diary': 'ಡೈರಿ', 'signature': 'ಸಹಿ',
+        'rupees': 'ರೂಪಾಯಿ', 'fee': 'ಶುಲ್ಕ', 'notebook': 'ನೋಟ್‌ಬುಕ್', 'chart paper': 'ಚಾರ್ಟ್ ಪೇಪರ್', 'speaking up': 'ಮಾತನಾಡುವುದು',
+        'confident': 'ಆತ್ಮವಿಶ್ವಾಸ', 'tables': 'ಮಗ್ಗಿಗಳು', 'test': 'ಪರೀಕ್ಷೆ'
+      }
+    };
+
+    const TEACHER_NOTE_PREFIX = {
+      bn: 'শিক্ষকের নোট', hi: 'शिक्षक का संदेश', ta: 'ஆசிரியர் குறிப்பு',
+      mr: 'शिक्षकांचा संदेश', gu: 'શિક્ષકનો સંદેશ', te: 'టీచర్ సందేశం', kn: 'ಶಿಕ್ಷಕರ ಸಂದೇಶ'
+    };
+
+    function translateFieldLabel(label, lang) {
+      if (FIELD_LABEL_TRANSLATIONS[label] && FIELD_LABEL_TRANSLATIONS[label][lang]) {
+        return FIELD_LABEL_TRANSLATIONS[label][lang];
+      }
+      return label;
+    }
+
+    function translateWorkflowName(name, lang) {
+      if (WORKFLOW_NAME_TRANSLATIONS[name] && WORKFLOW_NAME_TRANSLATIONS[name][lang]) {
+        return WORKFLOW_NAME_TRANSLATIONS[name][lang];
+      }
+      return name;
+    }
+
+    function translateEnToNative(text, lang) {
+      if (!text || !text.trim()) return '';
+      if (lang === 'en') return text;
+
+      const attKey = text.trim().toLowerCase();
+      if (ATTENDANCE_NATIVE[attKey] && ATTENDANCE_NATIVE[attKey][lang]) return ATTENDANCE_NATIVE[attKey][lang];
+
+      // 1. Check high-accuracy phrase patterns
+      for (const entry of EN_TO_NATIVE_PHRASES) {
+        if (entry.match.test(text) && entry[lang]) {
+          return entry[lang];
+        }
+      }
+
+      // 2. Smart local educational template translation using word-boundary matching
+      const dict = WORD_GLOSSARY[lang] || {};
+      const localizedKeywords = [];
+
+      Object.keys(dict).forEach(k => {
+        const rx = new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (rx.test(text) && !localizedKeywords.includes(dict[k])) {
+          localizedKeywords.push(dict[k]);
+        }
+      });
+
+      // Extract rupee/number amounts if present
+      const amtMatch = text.match(/(?:₹|rs\.?\s*|rupees\s*)(\d+)|(\d+)\s*(?:rupees|rs)/i);
+      const amount = amtMatch ? (amtMatch[1] || amtMatch[2]) : null;
+      const prefixLabel = TEACHER_NOTE_PREFIX[lang] || 'Teacher Note';
+
+      if (amount) {
+        const amtMap = {
+          bn: `₹${amount} টাকা জমা দিতে হবে — `,
+          hi: `₹${amount} जमा करने हैं — `,
+          ta: `₹${amount} செலுத்த வேண்டும் — `,
+          mr: `₹${amount} जमा करायचे आहेत — `,
+          gu: `₹${amount} જમા કરાવવાના છે — `,
+          te: `₹${amount} చెల్లించాలి — `,
+          kn: `₹${amount} ಪಾವತಿಸಬೇಕು — `
+        };
+        return (amtMap[lang] || `₹${amount} — `) + text;
+      }
+
+      if (localizedKeywords.length > 0) {
+        return `${prefixLabel} (${localizedKeywords.slice(0, 3).join(', ')}): ${text}`;
+      }
+
+      return `${prefixLabel}: ${text}`;
+    }
+
+    // Native (All 7 Indian Languages + transliterated) -> Polite English
+    function translateNativeToEn(text, lang) {
+      if (!text || !text.trim()) return '';
+      const t = text.trim();
+
+      // Fever / absence patterns (bn, hi, ta, mr, gu, te, kn)
+      if (/জ্বর|बुखार|காய்ச்சல்|ताप|તાવ|జ్వరం|ಜ್ವರ|fever|school যেতে পারছে না|स्कूल नहीं आ|பள்ளிக்கு வர முடியவில்லை|शाळेत येऊ शकत नाही|શાળાએ આવી શકતો નથી|స్కూల్‌కు రాలేకపోతున్నాడు|ಶಾಲೆಗೆ ಬರಲು ಆಗುತ್ತಿಲ್ಲ|absent|chhuti|ছুটি|रजा|રજા|సెలవు|ರಜೆ/i.test(t)) {
+        return 'Hello Teacher, my child has had a fever for the last three days, so he is unable to attend school. Kindly grant leave.';
+      }
+      // Fee / receipt patterns
+      if (/fee|ফি|फीस|கட்டண|ரசீது|फीची|पावती|ફી|રસીદ|ఫీజు|రసీదు|ಫೀಸ್|ರಸೀದಿ|ಶುಲ್ಕ|copy|রসিদ|টাকা|रुपये/i.test(t)) {
+        return 'Hello Teacher, do we need to submit the fee receipt copy or payment tomorrow? Please let us know.';
+      }
+      // Fractions / Math help patterns
+      if (/ভগ্নাংশ|भिन्न|பின்ன|अपूर्णांक|અપૂર્ણાંક|భిన్నాల|ಭಿನ್ನರಾಶಿ|fraction|অঙ্ক|गणित|கணக்கு|गणितात|દાખલા|లెక్కలు|ಲೆಕ್ಕ|math/i.test(t)) {
+        return 'How can I help my child practice fractions at home? I find the English textbook a bit difficult to follow.';
+      }
+      // Homework patterns
+      if (/হোমওয়ার্ক|होमवर्क|வீட்டுப்பாடம்|गृहपाठ|હોમવર્ક|హోంవర్క్|ಹೋಂವರ್ಕ್|homework/i.test(t)) {
+        return 'Hello Teacher, could you please share today’s homework details?';
+      }
+      // Science chart / project patterns
+      if (/চার্ট|প্রজেক্ট|चार्ट|प्रोजेक्ट|சார்ட்|ப்ராஜெக்ட்|चार्ट प्रोजेक्ट|ચાર્ટ|પ્રોજેક્ટ|చార్ట్|ప్రాజెక్ట్|ಚಾರ್ಟ್|ಪ್ರಾಜೆಕ್ಟ್|science|বিজ্ঞান|विज्ञान|அறிவியல்|विज्ञानाच्या|વિજ્ઞાન|సైన్స్|ವಿಜ್ಞಾನ/i.test(t)) {
+        return 'What materials are needed for the Science chart project, and when is it due?';
+      }
+      // Uniform / Sports patterns
+      if (/ইউনিফর্ম|यूनिफॉर्म|சீருடை|गणवेश|યુનિફોર્મ|యూనిఫాం|ಸಮವಸ್ತ್ರ|uniform|sports|স্পোর্টস/i.test(t)) {
+        return 'Does my child need to wear the sports uniform tomorrow?';
+      }
+      // Spelling / reading / language patterns
+      if (/বানান|वर्तनी|எழுத்துப்பிழை|स्पेलिंग|સ્પેલિંગ|స్పెల్లింగ్|ಸ್ಪೆಲ್ಲಿಂಗ್|spelling|পড়া|पढ़ाई|படிப்பு|अभ्यास|અભ્યાસ|చదువు|ಓದು/i.test(t)) {
+        return 'How is my child doing in class this week, and how can we help with reading and language at home?';
+      }
+      // Positive agreement in PTM
+      if (/ভালো লাগলো|अच्छा लगा|மகிழ்ச்சி|बरे वाटले|આનંદ થયો|సంతోషంగా ఉంది|ಖುಷಿಯಾಯಿತು|১৫ মিনিট|15 मिनट|15 நிமிடம்|१५ मिनिटे|૧૫ મિનિટ|15 నిమిషాలు|15 ನಿಮಿಷ/i.test(t)) {
+        return 'Thank you, that is very reassuring to hear. I will sit with my child for 15 minutes every evening to practice.';
+      }
+      // Tables / multiplication
+      if (/নামতা|पहाड़|வாய்ப்பாடு|पाढे|ઘડિયા|ఎక్కాలు|ಮಗ್ಗಿ|table/i.test(t)) {
+        return 'What is the easiest way to help practice multiplication tables at home?';
+      }
+      // Speaking up / confidence
+      if (/আত্মবিশ্বাস|आत्मविश्वास|தன்னம்பிக்கை|आत्मविश्वास|આત્મવિશ્વાસ|ఆత్మవిశ్వాసం|ಆತ್ಮವಿಶ್ವಾಸ|बोलणे|બોલવું|మాట్లాడటం|ಮಾತನಾಡುವುದು/i.test(t)) {
+        return 'How can we encourage my child to speak up more confidently in class?';
+      }
+      // Update request
+      if (/আপডেট|अपडेट|தகவல்|अपडेट|અપડેટ|అప్‌డేట్|ಮಾಹಿತಿ|কেমন চলছে|कैसी चल रही|எப்படி உள்ளது|कसा चालू|કેવો ચાલી|ఎలా ఉందో|ಹೇಗೆ ನಡೆಯುತ್ತಿದೆ/i.test(t)) {
+        return 'Hello Teacher, could you please share a quick update on how my child is doing this week?';
+      }
+
+      if (/^[a-zA-Z0-9\s.,?!'"-]+$/.test(t)) {
+        return t.charAt(0).toUpperCase() + t.slice(1);
+      }
+
+      return `Parent message (translated from ${LANG_META[lang]?.englishName || 'Native Language'}): "${t}" — Kindly advise.`;
+    }
+
+    // =========================================================================
+    // 6. IMPROVED SMART LOCAL RULE-BASED WORKFLOW FORMATTER
+    // =========================================================================
+    function formatDictationToWorkflow(rawText, workflow, prefilledParentQuestion = '') {
+      const result = {};
+      workflow.fields.forEach(f => { result[f] = ''; });
+
+      if (!rawText || !rawText.trim()) {
+        if (prefilledParentQuestion && Object.prototype.hasOwnProperty.call(result, 'Parent Asked')) {
+          result['Parent Asked'] = prefilledParentQuestion;
+        }
+        return result;
+      }
+
+      // Step 1: Split into base sentences
+      const baseSentences = rawText
+        .replace(/([.?!])\s+/g, '$1|')
+        .split('|')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      // Step 2: Smart compound-sentence splitter on "but" / "however" / "although"
+      // when one clause expresses a strength and the contrasting clause expresses a struggle/problem.
+      const strengthRx = /\b(doing fine|fine in|good in|good at|strong|great|excellent|confident|scored|well in|improved|participat|wonderful|explained|calculation)\b/i;
+      const struggleRx = /\b(problem|problems|struggl|needs? practice|weak|difficult|focus|trouble|hard|not really|hesitat|poor|behind|issue)\b/i;
+
+      const clauses = [];
+      baseSentences.forEach(sent => {
+        const splitMatch = sent.match(/^(.*?)\s+(?:but|however|although|yet)\s+(.*)$/i);
+        if (splitMatch) {
+          const left = splitMatch[1].replace(/,\s*$/, '').trim();
+          const right = splitMatch[2].trim();
+          const leftStrengthRightStruggle = strengthRx.test(left) && struggleRx.test(right);
+          const leftStruggleRightStrength = struggleRx.test(left) && strengthRx.test(right);
+          if (leftStrengthRightStruggle || leftStruggleRightStrength) {
+            const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+            clauses.push(cap(left) + (/[.?!]$/.test(left) ? '' : '.'));
+            clauses.push(cap(right) + (/[.?!]$/.test(right) ? '' : '.'));
+            return;
+          }
+        }
+        clauses.push(sent);
+      });
+
+      const used = new Set();
+
+      function pickClause(regex) {
+        for (let i = 0; i < clauses.length; i++) {
+          if (!used.has(i) && regex.test(clauses[i])) {
+            used.add(i);
+            return clauses[i];
+          }
+        }
+        return '';
+      }
+
+      // Step 3: Priority-ordered field matching so dinner/home prompts are never stolen by strength/focus fields
+      const attReasonRx = /because|due to|fever|sick|\bill\b|unwell|medical|family|function|travel|bus|traffic|delay|reason/i;
+      const attStatusRx = /half[\s-]?day|absent|\bleave\b|not (coming|come|attend)|didn.?t|won.?t|\bsick\b|fever|\blate\b|delay|\bpresent\b|attended|\bcame\b/i;
+
+      const priorityFields = [...workflow.fields].sort((a, b) => {
+        const score = f => {
+          const fl = f.toLowerCase();
+          if (fl === 'attendance') return 0;
+          if (fl === 'reason') return 1;
+          if (fl.includes('parent asked')) return 0;
+          if (fl.includes('dinner') || fl.includes('question') || fl.includes('home')) return 1;
+          if (fl.includes('signature') || fl.includes('amount') || fl.includes('deadline')) return 2;
+          if (fl.includes('bag') || fl.includes('tomorrow') || fl.includes('follow-up') || fl.includes('follow up')) return 3;
+          if (fl.includes('practice') || fl.includes('focus')) return 4;
+          if (fl.includes('highlight') || fl.includes('strong')) return 5;
+          return 6;
+        };
+        return score(a) - score(b);
+      });
+
+      priorityFields.forEach(field => {
+        const fl = field.toLowerCase();
+
+        if (fl.includes('parent asked') && prefilledParentQuestion) {
+          result[field] = prefilledParentQuestion;
+          return;
+        }
+        if (fl === 'attendance') {
+          let status = '';
+          if (/half[\s-]?day/i.test(rawText)) status = 'Half Day';
+          else if (/\babsent\b|\bleave\b|not (coming|come|attend)|didn.?t (come|attend)|won.?t (come|attend)|\bsick\b|fever/i.test(rawText)) status = 'Absent';
+          else if (/\blate\b|delay/i.test(rawText)) status = 'Late';
+          else if (/\bpresent\b|attended|\bcame\b|\bhere\b/i.test(rawText)) status = 'Present';
+          result[field] = status;
+          clauses.forEach((c, i) => { if (!used.has(i) && attStatusRx.test(c) && !attReasonRx.test(c)) used.add(i); });
+        } else if (fl === 'reason') {
+          result[field] = pickClause(attReasonRx);
+        } else if (workflow.id === 'wf_attendance' && fl.includes('follow')) {
+          result[field] = pickClause(/please|send|note|bring|inform|call|submit|return|follow|next/i);
+        } else if (fl.includes('dinner') || fl.includes('question')) {
+          result[field] = pickClause(/talk to your kid|talk to (him|her)|one thing.*(talk|ask|discuss)|dinner|ask (him|her|your|at|about)|conversation|question|speaking up|recite|explain/i);
+        } else if (fl.includes('home')) {
+          result[field] = pickClause(/at home|home|revise|minutes|diary|pocket|practice|evening|talk to your kid/i);
+        } else if (fl.includes('highlight') || fl.includes('strong')) {
+          result[field] = pickClause(/doing fine|fine in|good (in|at)|strong|great|excellent|confident|scored|well|answered|participat|won|led|poem|creative|wonderful|explained|calculation/i);
+        } else if (fl.includes('practice') || fl.includes('focus')) {
+          result[field] = pickClause(/problem|problems|struggl|needs? practice|weak|focus|trouble|difficult|fraction|table|spelling|language|revise|improv|loud|behind/i);
+        } else if (fl.includes('bag') || fl.includes('tomorrow')) {
+          result[field] = pickClause(/bag|bring|pack|tomorrow|geometry|notebook|chart|uniform|bottle|pencil|diary|send/i);
+        } else if (fl.includes('amount') || fl.includes('item')) {
+          const s = pickClause(/₹|rs\.?|rupees|\d+\s*(rs|rupees)|envelope|t-shirt|fee|cost|amount/i);
+          if (s) {
+            const m = s.match(/(?:₹|rs\.?\s*)?(\d+)\s*(?:rupees|rs)?/i);
+            result[field] = m ? `₹${m[1]} — ${s}` : s;
+          }
+        } else if (fl.includes('deadline') || fl.includes('date')) {
+          result[field] = pickClause(/friday|monday|tuesday|wednesday|thursday|saturday|tomorrow|next week|before|deadline|by\s+\w+|dec|nov|jan/i);
+        } else if (fl.includes('signature')) {
+          const s = pickClause(/sign|signature|consent|slip|diary/i);
+          if (s) {
+            result[field] = /\bno\s+sign/i.test(s) ? `No — ${s}` : `Yes — ${s}`;
+          }
+        } else if (fl.includes("what's needed") || fl.includes('needed')) {
+          result[field] = pickClause(/notice|trip|museum|sports|collection|event|fee|circular|needed/i);
+        } else if (fl.includes('category')) {
+          const hasAcad = /academic|math|science|english|study|homework|fraction|reading|language/i.test(rawText);
+          const hasBeh = /behavior|behaviour|quiet|shy|distract|polite|buddy|back row|leader|speaking up/i.test(rawText);
+          result[field] = (hasAcad && hasBeh) ? 'Academic & Behavior' : hasBeh ? 'Behavior' : 'Academic';
+        } else if (fl.includes('follow-up') || fl.includes('follow up') || fl.includes('next step')) {
+          result[field] = pickClause(/follow|next|move|seat|check|monitor|assign|pair|twice|week|every/i);
+        } else if (fl.includes('teacher answer') || fl.includes('answer')) {
+          result[field] = pickClause(/no need|worry|leave|yes|fine|marked|approved|sure|health/i);
+        } else if (fl.includes('observation')) {
+          result[field] = pickClause(/sits|quiet|hesitat|distract|finish|observation|helpful|shy|speaking up/i);
+        } else {
+          const keywords = fl.split(/[^a-z0-9]+/).filter(w => w.length > 3);
+          if (keywords.length > 0) {
+            const rx = new RegExp(keywords.join('|'), 'i');
+            result[field] = pickClause(rx);
+          }
+        }
+      });
+
+      // Step 4: Distribute any remaining unused clauses into empty fields cleanly
+      const unusedClauses = clauses.filter((_, idx) => !used.has(idx));
+      let uIdx = 0;
+      workflow.fields.forEach(field => {
+        if (!result[field] && uIdx < unusedClauses.length) {
+          result[field] = unusedClauses[uIdx++];
+        }
+      });
+
+      if (uIdx < unusedClauses.length && workflow.fields.length > 0) {
+        const lastField = workflow.fields[workflow.fields.length - 1];
+        result[lastField] = [result[lastField], ...unusedClauses.slice(uIdx)].filter(Boolean).join(' ');
+      }
+
+      return result;
+    }
+
+    // =========================================================================
+    // 7. DYNAMIC PTM SMART QUESTION SUGGESTIONS (ALL 7 INDIAN LANGUAGES)
+    // =========================================================================
+    function generatePtmSuggestions(student, lang) {
+      const allText = student.timeline
+        .map(t => Object.values(t.fields).join(' ') + ' ' + (t.rawText || ''))
+        .join(' ')
+        .toLowerCase();
+
+      const suggestions = [];
+
+      if (/fraction|অঙ্ক|math/i.test(allText)) {
+        suggestions.push({
+          en: 'How can I help with fractions at home?',
+          bn: 'ভগ্নাংশের অঙ্কে বাড়িতে কীভাবে সাহায্য করতে পারি?',
+          hi: 'घर पर भिन्न (fractions) के सवालों में मैं कैसे मदद कर सकता हूँ?',
+          ta: 'வீட்டில் பின்ன கணக்குகளில் நான் எப்படி உதவலாம்?',
+          mr: 'घरी अपूर्णांकांच्या गणितात मी कशी मदत करू शकतो?',
+          gu: 'ઘરે અપૂર્ણાંકના દાખલામાં હું કેવી રીતે મદદ કરી શકું?',
+          te: 'ఇంట్లో భిన్నాల లెక్కలలో నేను ఎలా సహాయం చేయగలను?',
+          kn: 'ಮನೆಯಲ್ಲಿ ಭಿನ್ನರಾಶಿ ಲೆಕ್ಕಗಳಲ್ಲಿ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?'
+        });
+      }
+      if (/chart|science|museum|project|water cycle/i.test(allText)) {
+        suggestions.push({
+          en: 'What do we need to prepare for the Science chart / trip?',
+          bn: 'বিজ্ঞানের চার্ট বা ট্রিপের জন্য কী কী তৈরি করতে হবে?',
+          hi: 'विज्ञान के चार्ट या ट्रिप के लिए हमें क्या तैयारी करनी है?',
+          ta: 'அறிவியல் சார்ட் அல்லது சுற்றுலாவிற்கு என்ன தயார் செய்ய வேண்டும்?',
+          mr: 'विज्ञानाच्या चार्ट किंवा सहलीसाठी काय तयारी करायची आहे?',
+          gu: 'વિજ્ઞાનના ચાર્ટ કે પ્રવાસ માટે અમારે શું તૈયારી કરવાની છે?',
+          te: 'సైన్స్ చార్ట్ లేదా విహారయాత్ర కోసం ఏమి సిద్ధం చేయాలి?',
+          kn: 'ವಿಜ್ಞಾನದ ಚಾರ್ಟ್ ಅಥವಾ ಪ್ರವಾಸಕ್ಕೆ ಏನು ಸಿದ್ಧಪಡಿಸಬೇಕು?'
+        });
+      }
+      if (/spelling|poem|reading|silent|language|tamil/i.test(allText)) {
+        suggestions.push({
+          en: 'How can we practice reading & language skills together at home?',
+          bn: 'বাড়িতে ভাষা ও পড়া কীভাবে একসাথে অভ্যাস করাবো?',
+          hi: 'घर पर भाषा और पढ़ाई का अभ्यास साथ मिलकर कैसे करवाएं?',
+          ta: 'வீட்டில் மொழி மற்றும் வாசிப்பை எவ்வாறு ஒன்றாகப் பயிற்சி செய்வது?',
+          mr: 'घरी भाषा आणि वाचनाचा सराव एकत्र कसा करून घ्यावा?',
+          gu: 'ઘરે ભાષા અને વાંચનની પ્રેક્ટિસ સાથે મળીને કેવી રીતે કરાવવી?',
+          te: 'ఇంట్లో భాష మరియు చదవడం ఎలా కలిసి ప్రాక్టీస్ చేయించాలి?',
+          kn: 'ಮನೆಯಲ್ಲಿ ಭಾಷೆ ಮತ್ತು ಓದುವ ಅಭ್ಯಾಸವನ್ನು ಹೇಗೆ ಮಾಡಿಸಬೇಕು?'
+        });
+      }
+      if (/table|multiplication/i.test(allText)) {
+        suggestions.push({
+          en: 'What is a fun way to practice 7 & 8 tables at home?',
+          bn: '৭ ও ৮-এর নামতা বাড়িতে সহজে কীভাবে শেখাবো?',
+          hi: 'घर पर 7 और 8 के पहाड़े आसान तरीके से कैसे याद करवाएं?',
+          ta: 'வீட்டில் 7 மற்றும் 8 வாய்ப்பாடுகளை எளிதாக எப்படி கற்றுக்கொடுப்பது?',
+          mr: 'घरी ७ आणि ८ चे पाढे सोप्या पद्धतीने कसे शिकवावेत?',
+          gu: 'ઘરે ૭ અને ૮ ના ઘડિયા સરળ રીતે કેવી રીતે શીખવવા?',
+          te: 'ఇంట్లో 7 మరియు 8 ఎక్కాలను సులభంగా ఎలా నేర్పించాలి?',
+          kn: 'ಮನೆಯಲ್ಲಿ 7 ಮತ್ತು 8ರ ಮಗ್ಗಿಗಳನ್ನು ಸುಲಭವಾಗಿ ಹೇಗೆ ಕಲಿಸಬಹುದು?'
+        });
+      }
+      if (/shy|hesitat|loud|back row|confidence|speaking up/i.test(allText)) {
+        suggestions.push({
+          en: 'How can we build more confidence to speak up in class?',
+          bn: 'ক্লাসে নির্ভয়ে কথা বলার আত্মবিশ্বাস কীভাবে বাড়াবো?',
+          hi: 'कक्षा में खुलकर बोलने का आत्मविश्वास कैसे बढ़ाएं?',
+          ta: 'வகுப்பில் தயக்கமின்றி பேசும் தன்னம்பிக்கையை எப்படி வளர்ப்பது?',
+          mr: 'वर्गात न घाबरता बोलण्याचा आत्मविश्वास कसा वाढवावा?',
+          gu: 'વર્ગમાં નિર્ભય થઈને બોલવાનો આત્મવિશ્વાસ કેવી રીતે વધારવો?',
+          te: 'తరగతిలో ధైర్యంగా మాట్లాడే ఆత్మవిశ్వాసాన్ని ఎలా పెంచాలి?',
+          kn: 'ತರಗತಿಯಲ್ಲಿ ಧೈರ್ಯವಾಗಿ ಮಾತನಾಡುವ ಆತ್ಮವಿಶ್ವಾಸವನ್ನು ಹೇಗೆ ಬೆಳೆಸುವುದು?'
+        });
+      }
+      if (/sports|t-shirt|fee|circular/i.test(allText)) {
+        suggestions.push({
+          en: 'Are there any pending fee slips or diary signatures?',
+          bn: 'কোনো ফি বা স্কুল ডায়েরিতে সই বাকি আছে কি?',
+          hi: 'क्या कोई फीस या स्कूल डायरी में हस्ताक्षर बाकी हैं?',
+          ta: 'ஏதேனும் கட்டணம் அல்லது நாட்குறிப்பு கையொப்பம் பாக்கி உள்ளதா?',
+          mr: 'कोणतीही फी किंवा शाळेच्या डायरीवर सही बाकी आहे का?',
+          gu: 'શું કોઈ ફી કે શાળાની ડાયરીમાં સહી બાકી છે?',
+          te: 'ఏదైనా ఫీజు లేదా స్కూల్ డైరీ సంతకం బాకీ ఉందా?',
+          kn: 'ಯಾವುದೇ ಶುಲ್ಕ ಅಥವಾ ಶಾಲೆಯ ಡೈರಿ ಸಹಿ ಬಾಕಿ ಇದೆಯೇ?'
+        });
+      }
+
+      const defaults = [
+        {
+          en: 'What is the one thing I should focus on this month?',
+          bn: 'এই মাসে বাড়িতে কোন একটি বিষয়ে সবচেয়ে বেশি নজর দেবো?',
+          hi: 'इस महीने घर पर मुझे किस एक चीज़ पर सबसे ज़्यादा ध्यान देना चाहिए?',
+          ta: 'இந்த மாதம் வீட்டில் எந்த ஒரு விஷயத்தில் அதிக கவனம் செலுத்த வேண்டும்?',
+          mr: 'या महिन्यात घरी मी कोणत्या एका गोष्टीवर सर्वाधिक लक्ष द्यावे?',
+          gu: 'આ મહિને ઘરે મારે કઈ એક બાબત પર સૌથી વધુ ધ્યાન આપવું જોઈએ?',
+          te: 'ఈ నెలలో ఇంట్లో నేను ఏ ఒక్క అంశంపై ఎక్కువ దృష్టి పెట్టాలి?',
+          kn: 'ಈ ತಿಂಗಳು ಮನೆಯಲ್ಲಿ ನಾನು ಯಾವ ಒಂದು ವಿಷಯದ ಮೇಲೆ ಹೆಚ್ಚು ಗಮನ ಕೊಡಬೇಕು?'
+        },
+        {
+          en: 'Does my child participate well with classmates?',
+          bn: 'আমার সন্তান কি ক্লাসে বন্ধুদের সাথে ভালো মিশছে?',
+          hi: 'क्या मेरा बच्चा कक्षा में दोस्तों के साथ अच्छे से घुल-मिल रहा है?',
+          ta: 'என் குழந்தை வகுப்பில் நண்பர்களுடன் நன்றாகப் பழகுகிறாரா?',
+          mr: 'माझे मूल वर्गात मित्रांसोबत चांगले मिसळते का?',
+          gu: 'શું મારું બાળક વર્ગમાં મિત્રો સાથે સારી રીતે ભળી જાય છે?',
+          te: 'నా బిడ్డ తరగతిలో స్నేహితులతో బాగా కలిసిపోతున్నాడా?',
+          kn: 'ನನ್ನ ಮಗು ತರಗತಿಯಲ್ಲಿ ಸ್ನೇಹಿತರೊಂದಿಗೆ ಚೆನ್ನಾಗಿ ಬೆರೆಯುತ್ತದೆಯೇ?'
+        }
+      ];
+
+      while (suggestions.length < 3 && defaults.length > 0) {
+        suggestions.push(defaults.shift());
+      }
+
+      return suggestions.slice(0, 3).map(s => ({
+        native: s[lang] || s.bn,
+        english: s.en
+      }));
+    }
+
+    // Generate dynamic Term Snapshot for Parent View from student's timeline
+    function generateTermSnapshot(student, lang) {
+      const shared = student.timeline.filter(t => t.shared);
+      let strength = 'Active participation in class';
+      let focus = 'Regular daily revision';
+      let upcoming = 'No pending deadlines this week';
+
+      for (const item of shared) {
+        if (item.fields['Strong Subjects']) strength = item.fields['Strong Subjects'];
+        else if (item.fields['Highlight'] && strength === 'Active participation in class') strength = item.fields['Highlight'];
+
+        if (item.fields['Focus Topic']) focus = item.fields['Focus Topic'];
+        else if (item.fields['Needs Practice'] && focus === 'Regular daily revision') focus = item.fields['Needs Practice'];
+
+        if (item.fields["What's Needed"] && item.fields['Deadline']) {
+          upcoming = `${item.fields["What's Needed"]} (${item.fields['Amount / Item'] || ''}) — ${item.fields['Deadline']}`;
+        } else if (item.fields["Tomorrow's Bag"] && upcoming === 'No pending deadlines this week') {
+          upcoming = item.fields["Tomorrow's Bag"];
+        }
+      }
+
+      return {
+        strengthNative: translateEnToNative(strength, lang),
+        focusNative: translateEnToNative(focus, lang),
+        upcomingNative: translateEnToNative(upcoming, lang),
+        strengthEn: strength,
+        focusEn: focus,
+        upcomingEn: upcoming
+      };
+    }
+
+    // =========================================================================
+    // 9. STEALTH WISPR FLOW CAPTURE ENGINE (WITH CLEAN STOP & ESCAPE HANDLING)
+    // =========================================================================
+    const stealthBox = document.getElementById('wispr-stealth-textarea');
+
+    function activateWisprZone(zoneId) {
+      ui.activeVoiceZone = zoneId;
+      ui.lastStoppedZone = null;
+
+      // Sync existing text into stealth textarea so Wispr Flow appends cleanly
+      if (zoneId === 'teacher-workflow') stealthBox.value = ui.teacherRawText;
+      else if (zoneId === 'parent-ask') stealthBox.value = ui.parentAskText;
+      else if (zoneId === 'ptm-teacher') stealthBox.value = ui.ptmTeacherText;
+      else if (zoneId === 'ptm-parent') stealthBox.value = ui.ptmParentText;
+
+      render();
+
+      // Silently focus stealth textarea for OS-level Wispr Flow injection
+      setTimeout(() => {
+        stealthBox.focus({ preventScroll: true });
+        const len = stealthBox.value.length;
+        stealthBox.setSelectionRange(len, len);
+      }, 20);
+    }
+
+    function stopWisprListening(event, zoneId) {
+      if (event) event.stopPropagation();
+      const targetZone = zoneId || ui.activeVoiceZone;
+      ui.activeVoiceZone = null;
+      ui.lastStoppedZone = targetZone;
+      stealthBox.blur();
+
+      // In Teacher View, stopping immediately formats any dictated text
+      if (targetZone === 'teacher-workflow' && ui.teacherRawText.trim()) {
+        runTeacherFormat(false);
+        return;
+      }
+      render();
+    }
+
+    function deactivateWisprZone() {
+      if (ui.activeVoiceZone) {
+        ui.activeVoiceZone = null;
+        stealthBox.blur();
+        render();
+      }
+    }
+
+    // Press Escape anytime to cleanly stop listening animation
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && ui.activeVoiceZone) {
+        stopWisprListening(null, ui.activeVoiceZone);
+      }
+    });
+
+    // Clicking outside any active voice capture zone cleanly stops listening animation
+    document.addEventListener('click', (e) => {
+      if (!ui.activeVoiceZone) return;
+      const inZone = e.target.closest('[data-voice-zone]');
+      if (!inZone) {
+        stopWisprListening(null, ui.activeVoiceZone);
+      }
+    });
+
+    // Listen for live Wispr Flow dictation injected into stealth textarea
+    stealthBox.addEventListener('input', () => {
+      const val = stealthBox.value;
+      handleVoiceInputUpdate(ui.activeVoiceZone, val, true);
+    });
+
+    function handleVoiceInputUpdate(zoneId, text, fromStealth = false) {
+      if (zoneId === 'teacher-workflow') {
+        ui.teacherRawText = text;
+        const visibleEl = document.getElementById('teacher-transcript-box');
+        if (visibleEl && fromStealth) visibleEl.value = text;
+        scheduleTeacherAutoFormat();
+      } else if (zoneId === 'parent-ask') {
+        ui.parentAskText = text;
+        updateParentAskPreviewDOM();
+      } else if (zoneId === 'ptm-teacher') {
+        ui.ptmTeacherText = text;
+        const el = document.getElementById('ptm-teacher-input');
+        if (el && fromStealth) el.value = text;
+      } else if (zoneId === 'ptm-parent') {
+        ui.ptmParentText = text;
+        const el = document.getElementById('ptm-parent-input');
+        if (el && fromStealth) el.value = text;
+      }
+    }
+
+    // 1.2-second debounce auto-format for Teacher Workflow mode
+    function scheduleTeacherAutoFormat() {
+      if (ui.autoFormatTimer) clearTimeout(ui.autoFormatTimer);
+      ui.autoFormatPending = true;
+      const badge = document.getElementById('auto-format-status');
+      if (badge) {
+        badge.textContent = 'Formatting into template in 1.2s...';
+        badge.className = 'text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full';
+      }
+
+      ui.autoFormatTimer = setTimeout(() => {
+        ui.autoFormatPending = false;
+        runTeacherFormat(false);
+      }, 1200);
+    }
+
+    function runTeacherFormat(showFeedback = true) {
+      if (ui.autoFormatTimer) clearTimeout(ui.autoFormatTimer);
+      ui.autoFormatPending = false;
+      if (ui.activeVoiceZone === 'teacher-workflow') {
+        ui.activeVoiceZone = null;
+        stealthBox.blur();
+      }
+
+      const wf = getActiveWorkflow();
+      const prefilledQ = ui.teacherFields['Parent Asked'] || '';
+      const parsed = formatDictationToWorkflow(ui.teacherRawText, wf, prefilledQ);
+      ui.teacherFields = parsed;
+      render();
+      if (showFeedback) {
+        showToast(`Formatted into "${wf.name}" template`, 'success');
+      }
+    }
+
+    function clearTeacherTranscript() {
+      if (ui.autoFormatTimer) clearTimeout(ui.autoFormatTimer);
+      ui.autoFormatPending = false;
+      ui.teacherRawText = '';
+      stealthBox.value = '';
+      deactivateWisprZone();
+      render();
+    }
+
+    // Smooth simulated Wispr Flow dictation for hackathon judges without Wispr Flow installed
+    function simulateWisprVoice(zoneId, event) {
+      if (event) event.stopPropagation();
+      let sampleText = '';
+      ui.sampleCounter++;
+
+      if (zoneId === 'teacher-workflow') {
+        const wf = getActiveWorkflow();
+        const pool = TEACHER_VOICE_SAMPLES[wf.id] || TEACHER_VOICE_SAMPLES.default_custom;
+        sampleText = pool[ui.sampleCounter % pool.length];
+      } else if (zoneId === 'parent-ask') {
+        const pool = PARENT_VOICE_SAMPLES[state.parentLang] || PARENT_VOICE_SAMPLES.bn;
+        sampleText = pool[ui.sampleCounter % pool.length];
+      } else if (zoneId === 'ptm-teacher') {
+        sampleText = PTM_TEACHER_SAMPLES[ui.sampleCounter % PTM_TEACHER_SAMPLES.length];
+      } else if (zoneId === 'ptm-parent') {
+        const pool = PTM_PARENT_SAMPLES[state.parentLang] || PTM_PARENT_SAMPLES.bn;
+        sampleText = pool[ui.sampleCounter % pool.length];
+      }
+
+      activateWisprZone(zoneId);
+
+      // Stream words rapidly like Wispr Flow injecting cleaned text
+      const words = sampleText.split(' ');
+      let current = '';
+      let idx = 0;
+
+      const interval = setInterval(() => {
+        current += (idx === 0 ? '' : ' ') + words[idx];
+        idx++;
+        stealthBox.value = current;
+        handleVoiceInputUpdate(zoneId, current, true);
+
+        if (idx >= words.length) {
+          clearInterval(interval);
+          // Automatically stop listening animation & blur stealth textarea when done
+          setTimeout(() => {
+            if (ui.activeVoiceZone === zoneId) {
+              ui.activeVoiceZone = null;
+              ui.lastStoppedZone = null;
+              stealthBox.blur();
+              if (zoneId === 'teacher-workflow') {
+                runTeacherFormat(false);
+              } else {
+                render();
+              }
+            }
+          }, 350);
+        }
+      }, 40);
+    }
+
+
+    function updateParentAskPreviewDOM() {
+      const box = document.getElementById('parent-ask-input');
+      if (box && document.activeElement !== box) box.value = ui.parentAskText;
+      const previewWrap = document.getElementById('parent-translation-preview');
+      if (previewWrap) {
+        if (ui.parentAskText.trim()) {
+          const en = translateNativeToEn(ui.parentAskText, state.parentLang);
+          const t = UI_STRINGS[state.parentLang];
+          previewWrap.classList.remove('hidden');
+          previewWrap.innerHTML = `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+              <div class="bg-stone-50 border border-stone-200 rounded-xl p-3">
+                <div class="text-xs font-semibold text-stone-500 mb-1">${t.nativeConfirm}</div>
+                <div class="text-sm font-medium text-stone-800">${escapeHtml(ui.parentAskText)}</div>
+              </div>
+              <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-3">
+                <div class="text-xs font-semibold text-indigo-700 mb-1">${t.englishPreview}</div>
+                <div class="text-sm font-medium text-indigo-950">${escapeHtml(en)}</div>
+              </div>
+            </div>
+            <button onclick="sendParentQuestion()" class="w-full py-3 px-4 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-semibold text-base flex items-center justify-center gap-2 shadow-sm transition">
+              ${ICONS.send}
+              <span>${t.sendTeacher}</span>
+            </button>
+          `;
+        } else {
+          previewWrap.classList.add('hidden');
+        }
+      }
+    }
+
+    // =========================================================================
+    // 10. CORE ACTIONS (WORKFLOWS, TIMELINE, INBOX, PARENT, PTM)
+    // =========================================================================
+    function enterAs(role) {
+      state.view = role;
+      if (role === 'teacher') {
+        initTeacherWorkflowState(state.activeWorkflowId);
+      }
+      saveState();
+      render();
+    }
+
+    function switchView(newView) {
+      deactivateWisprZone();
+      state.view = newView;
+      if (newView === 'teacher' && Object.keys(ui.teacherFields).length === 0) {
+        initTeacherWorkflowState(state.activeWorkflowId);
+      }
+      saveState();
+      render();
+    }
+
+    function switchStudent(studentId) {
+      deactivateWisprZone();
+      state.selectedStudentId = studentId;
+      ui.timelineFilter = 'all';
+      saveState();
+      render();
+      showToast(`Switched to ${getCurrentStudent().name}`, 'info');
+    }
+
+    function setParentLang(lang) {
+      state.parentLang = lang;
+      saveState();
+      render();
+    }
+
+    function selectWorkflow(wfId, prefillQuestion = '', inboxId = null) {
+      deactivateWisprZone();
+      state.activeWorkflowId = wfId;
+      state.teacherTab = 'workflows';
+      initTeacherWorkflowState(wfId, prefillQuestion, inboxId);
+      saveState();
+      render();
+    }
+
+    function initTeacherWorkflowState(wfId, prefillQuestion = '', inboxId = null) {
+      const wf = state.workflows.find(w => w.id === wfId) || state.workflows[0];
+      ui.teacherRawText = '';
+      ui.teacherShareToggle = wf.defaultShared;
+      ui.replyingToInboxId = inboxId;
+      ui.teacherFields = {};
+      wf.fields.forEach(f => {
+        ui.teacherFields[f] = (f === 'Parent Asked' && prefillQuestion) ? prefillQuestion : '';
+      });
+    }
+
+    function saveWorkflowToTimeline() {
+      deactivateWisprZone();
+      const wf = getActiveWorkflow();
+      const student = getCurrentStudent();
+      const hasContent = Object.values(ui.teacherFields).some(v => v && v.trim());
+
+      if (!hasContent && !ui.teacherRawText.trim()) {
+        showToast('Please dictate or enter details before saving.', 'warning');
+        return;
+      }
+
+      // Auto-format if raw text exists but fields weren't populated yet
+      if (!hasContent && ui.teacherRawText.trim()) {
+        ui.teacherFields = formatDictationToWorkflow(ui.teacherRawText, wf);
+      }
+
+      const newEntry = {
+        id: 'tl_' + Date.now(),
+        workflowId: wf.id,
+        workflowName: wf.name,
+        workflowIcon: wf.icon || '📝',
+        timestamp: (ui.entryDate || todayISO()) === todayISO() ? 'Just now' : formatDateLabel(ui.entryDate),
+        date: ui.entryDate || todayISO(),
+        shared: ui.teacherShareToggle,
+        rawText: ui.teacherRawText,
+        fields: { ...ui.teacherFields }
+      };
+
+      // One attendance record per student per day: replace any existing one
+      if (wf.id === 'wf_attendance') {
+        student.timeline = student.timeline.filter(t => !(t.workflowId === 'wf_attendance' && t.date === newEntry.date));
+      }
+      student.timeline.unshift(newEntry);
+      const savedDate = parseISO(newEntry.date);
+      ui.calYear = savedDate.getFullYear();
+      ui.calMonth = savedDate.getMonth();
+      ui.calSelected = newEntry.date;
+      ui.entryDate = todayISO();
+
+      // If replying to a parent inbox message, mark it replied
+      if (ui.replyingToInboxId) {
+        const msg = student.inbox.find(m => m.id === ui.replyingToInboxId);
+        if (msg) msg.status = 'replied';
+        ui.replyingToInboxId = null;
+      }
+
+      saveState();
+      initTeacherWorkflowState(wf.id);
+      render();
+
+      const shareMsg = newEntry.shared
+        ? `Saved & shared with ${student.name}'s parent!`
+        : `Saved privately to ${student.name}'s Term Timeline.`;
+      showToast(shareMsg, 'success');
+    }
+
+    function sendParentQuestion() {
+      if (!ui.parentAskText.trim()) return;
+      const student = getCurrentStudent();
+      const enText = translateNativeToEn(ui.parentAskText, state.parentLang);
+
+      student.inbox.unshift({
+        id: 'msg_' + Date.now(),
+        lang: state.parentLang,
+        nativeText: ui.parentAskText.trim(),
+        englishText: enText,
+        timestamp: 'Just now',
+        status: 'pending'
+      });
+
+      ui.parentAskText = '';
+      stealthBox.value = '';
+      deactivateWisprZone();
+      saveState();
+      render();
+      showToast('Sent to Teacher’s Inbox in polite English!', 'success');
+    }
+
+    function useQuickChip(chipText) {
+      ui.parentAskText = chipText;
+      stealthBox.value = chipText;
+      render();
+      setTimeout(() => updateParentAskPreviewDOM(), 20);
+    }
+
+    function sendPtmTurn(speaker, overrideText = null) {
+      const student = getCurrentStudent();
+      const text = overrideText !== null
+        ? overrideText
+        : (speaker === 'teacher' ? ui.ptmTeacherText : ui.ptmParentText);
+
+      if (!text || !text.trim()) return;
+
+      let translated = '';
+      if (speaker === 'teacher') {
+        translated = translateEnToNative(text.trim(), state.parentLang);
+        ui.ptmTeacherText = '';
+      } else {
+        translated = translateNativeToEn(text.trim(), state.parentLang);
+        ui.ptmParentText = '';
+      }
+
+      const turnId = 'ptm_' + Date.now();
+      student.ptmTurns.push({
+        id: turnId,
+        speaker,
+        originalText: text.trim(),
+        translatedText: translated,
+        lang: state.parentLang,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      });
+
+      stealthBox.value = '';
+      deactivateWisprZone();
+      saveState();
+      render();
+
+      // Scroll PTM thread to bottom
+      setTimeout(() => {
+        const thread = document.getElementById('ptm-thread');
+        if (thread) thread.scrollTop = thread.scrollHeight;
+      }, 30);
+
+      // If triggered from a Smart Suggestion chip, speak English translation aloud for Teacher
+      if (overrideText !== null && speaker === 'parent') {
+        speakText(translated, 'en', 'tts_' + turnId);
+      }
+    }
+
+    // =========================================================================
+    // 11. MODALS (CREATE CUSTOM WORKFLOW, END PTM SUMMARY, RESET DEMO)
+    // =========================================================================
+    function openCreateWorkflowModal() {
+      const modal = document.getElementById('modal-container');
+      modal.innerHTML = `
+        <div class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl shadow-xl border border-stone-200 max-w-lg w-full p-6 animate-fadeIn">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-bold text-stone-900">Create Custom Voice Workflow</h3>
+              <button onclick="closeModal()" class="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100">${ICONS.close}</button>
+            </div>
+
+            <div class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1.5">Workflow Name</label>
+                <input id="cw-name" type="text" placeholder="e.g., Reading Fluency Check or Sports Note" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm" />
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label class="block text-xs font-semibold uppercase tracking-wider text-stone-500">Template Fields (2–5 headings)</label>
+                  <button onclick="addCustomFieldInput()" class="text-xs font-semibold text-indigo-700 hover:text-indigo-900 flex items-center gap-1">
+                    ${ICONS.plus} Add Field
+                  </button>
+                </div>
+                <div id="cw-fields-list" class="space-y-2">
+                  <input type="text" class="cw-field-input w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Field 1 (e.g., Reading Speed)" />
+                  <input type="text" class="cw-field-input w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Field 2 (e.g., Tricky Words)" />
+                  <input type="text" class="cw-field-input w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Field 3 (e.g., Home Activity)" />
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between bg-stone-50 p-3.5 rounded-xl border border-stone-200">
+                <div>
+                  <div class="text-sm font-semibold text-stone-800">Share with Parent by default</div>
+                  <div class="text-xs text-stone-500">Auto-translates into Bengali / Hindi / Tamil</div>
+                </div>
+                <input id="cw-shared" type="checkbox" checked class="w-5 h-5 accent-emerald-600 rounded cursor-pointer" />
+              </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 mt-6">
+              <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-stone-600 hover:bg-stone-100">Cancel</button>
+              <button onclick="saveCustomWorkflow()" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-indigo-700 hover:bg-indigo-800 text-white shadow-sm">Create Workflow</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function addCustomFieldInput() {
+      const list = document.getElementById('cw-fields-list');
+      if (!list) return;
+      const count = list.querySelectorAll('.cw-field-input').length;
+      if (count >= 5) {
+        showToast('Maximum 5 template fields allowed.', 'warning');
+        return;
+      }
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'cw-field-input w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none';
+      input.placeholder = `Field ${count + 1}`;
+      list.appendChild(input);
+    }
+
+    function saveCustomWorkflow() {
+      const name = document.getElementById('cw-name')?.value.trim();
+      const fieldEls = document.querySelectorAll('.cw-field-input');
+      const fields = Array.from(fieldEls).map(el => el.value.trim()).filter(Boolean);
+      const defaultShared = document.getElementById('cw-shared')?.checked ?? true;
+
+      if (!name) {
+        showToast('Please enter a Workflow Name.', 'warning');
+        return;
+      }
+      if (fields.length < 2) {
+        showToast('Please add at least 2 template field headings.', 'warning');
+        return;
+      }
+
+      const newWf = {
+        id: 'wf_custom_' + Date.now(),
+        name,
+        icon: '📝',
+        description: 'Custom teacher workflow template.',
+        fields,
+        defaultShared,
+        builtIn: false
+      };
+
+      state.workflows.push(newWf);
+      state.activeWorkflowId = newWf.id;
+      initTeacherWorkflowState(newWf.id);
+      saveState();
+      closeModal();
+      render();
+      showToast(`Created custom workflow "${name}"!`, 'success');
+    }
+
+    function openEndPtmModal() {
+      const student = getCurrentStudent();
+      const turns = student.ptmTurns || [];
+
+      // Synthesize PTM Summary from actual turns
+      const teacherPoints = turns.filter(t => t.speaker === 'teacher').map(t => t.originalText).join(' ');
+      const parentPoints = turns.filter(t => t.speaker === 'parent').map(t => t.translatedText).join(' ');
+
+      const takeaways = teacherPoints
+        ? teacherPoints.slice(0, 220) + (teacherPoints.length > 220 ? '...' : '')
+        : `Reviewed ${student.name}'s current strengths and focus areas together with parent.`;
+
+      const nextSteps = parentPoints
+        ? `Parent & Teacher aligned: ${parentPoints.slice(0, 180)} — 10–15 mins daily home practice.`
+        : 'Practice focus topic for 10–15 minutes each evening and stay in touch via Bolo voice notes.';
+
+      const nextWeek = new Date(Date.now() + 14 * 86400000).toLocaleDateString('en-IN', {
+        day: 'numeric', month: 'short', year: 'numeric'
+      });
+
+      const modal = document.getElementById('modal-container');
+      modal.innerHTML = `
+        <div class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl shadow-xl border border-stone-200 max-w-lg w-full p-6">
+            <div class="flex items-center justify-between mb-3">
+              <div class="flex items-center gap-2">
+                <span class="text-xl">🤝</span>
+                <h3 class="text-lg font-bold text-stone-900">End PTM & Save Summary</h3>
+              </div>
+              <button onclick="closeModal()" class="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100">${ICONS.close}</button>
+            </div>
+
+            <div class="space-y-3.5">
+              <div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-indigo-700 mb-1">Key Takeaways</label>
+                <textarea id="ptm-sum-takeaways" rows="3" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">${escapeHtml(takeaways)}</textarea>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-indigo-700 mb-1">Agreed Next Steps</label>
+                <textarea id="ptm-sum-steps" rows="2" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none">${escapeHtml(nextSteps)}</textarea>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold uppercase tracking-wider text-indigo-700 mb-1">Follow-up Date</label>
+                <input id="ptm-sum-date" type="text" value="${escapeHtml(nextWeek)}" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+              </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 mt-6">
+              <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-stone-600 hover:bg-stone-100">Cancel</button>
+              <button onclick="confirmSavePtmSummary()" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5">
+                ${ICONS.check} Save PTM Summary
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function confirmSavePtmSummary() {
+      const student = getCurrentStudent();
+      const takeaways = document.getElementById('ptm-sum-takeaways')?.value.trim() || '';
+      const steps = document.getElementById('ptm-sum-steps')?.value.trim() || '';
+      const date = document.getElementById('ptm-sum-date')?.value.trim() || '';
+
+      student.timeline.unshift({
+        id: 'tl_ptm_' + Date.now(),
+        workflowId: 'wf_ptm_summary',
+        workflowName: 'PTM Summary',
+        workflowIcon: '🤝',
+        timestamp: 'Just now',
+        shared: true,
+        rawText: `${takeaways} ${steps}`,
+        fields: {
+          'Key Takeaways': takeaways,
+          'Agreed Next Steps': steps,
+          'Follow-up Date': date
+        }
+      });
+
+      saveState();
+      closeModal();
+      state.view = 'teacher';
+      state.teacherTab = 'timeline';
+      render();
+      showToast(`PTM Summary saved to ${student.name}'s timeline & shared with parent!`, 'success');
+    }
+
+    function openResetModal() {
+      const modal = document.getElementById('modal-container');
+      modal.innerHTML = `
+        <div class="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl shadow-xl border border-stone-200 max-w-sm w-full p-6">
+            <h3 class="text-lg font-bold text-stone-900 mb-2">Reset Demo Data?</h3>
+            <p class="text-sm text-stone-600 mb-5">This will restore Aarav, Meera, and Rohan's original timelines, inbox messages, and built-in workflows.</p>
+            <div class="flex items-center justify-end gap-2">
+              <button onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-stone-600 hover:bg-stone-100">Cancel</button>
+              <button onclick="confirmResetDemo()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white">Reset Demo</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function confirmResetDemo() {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+      state = normalizeState(getInitialState());
+      ui.calYear = new Date().getFullYear();
+      ui.calMonth = new Date().getMonth();
+      ui.calSelected = todayISO();
+      ui.entryDate = todayISO();
+      ui.teacherRawText = '';
+      ui.teacherFields = {};
+      ui.parentAskText = '';
+      ui.ptmTeacherText = '';
+      ui.ptmParentText = '';
+      closeModal();
+      render();
+      showToast('Demo data restored to fresh state.', 'info');
+    }
+
+    function closeModal() {
+      document.getElementById('modal-container').innerHTML = '';
+    }
+
+    // =========================================================================
+    // 12. TOAST NOTIFICATIONS & UTILITIES
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-emerald-700 text-white border-emerald-800',
+        warning: 'bg-amber-600 text-white border-amber-700',
+        info: 'bg-indigo-800 text-white border-indigo-900'
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center justify-between gap-3 transition-all duration-300 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function renderWaveform() {
+      return `
+        <div class="flex items-center gap-1 h-5">
+          <span class="wave-bar w-1 h-full bg-amber-500 rounded-full"></span>
+          <span class="wave-bar w-1 h-full bg-amber-500 rounded-full"></span>
+          <span class="wave-bar w-1 h-full bg-indigo-500 rounded-full"></span>
+          <span class="wave-bar w-1 h-full bg-amber-500 rounded-full"></span>
+          <span class="wave-bar w-1 h-full bg-amber-500 rounded-full"></span>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 13. RENDER VIEWS
+    // =========================================================================
+    function renderTopBar() {
+      const student = getCurrentStudent();
+      const pendingCount = student.inbox.filter(m => m.status === 'pending').length;
+
+      return `
+        <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200 shadow-2xs">
+          <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <!-- Brand -->
+            <div class="flex items-center gap-3">
+              <button onclick="switchView('entry')" class="flex items-center gap-2 group" title="Back to Home">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-700 to-indigo-900 text-white flex items-center justify-center shadow-sm font-extrabold text-lg">
+                  ব
+                </div>
+                <div class="text-left">
+                  <div class="font-extrabold text-lg leading-none text-indigo-950 tracking-tight">Bolo</div>
+                  <div class="text-[10px] font-semibold text-amber-600 uppercase tracking-wider">Powered by Wispr Flow</div>
+                </div>
+              </button>
+            </div>
+
+            <!-- Student Switcher -->
+            <div class="flex items-center gap-2 flex-1 sm:flex-initial justify-center">
+              <select
+                onchange="switchStudent(this.value)"
+                aria-label="Select Student"
+                class="bg-stone-50 hover:bg-stone-100 border border-stone-300 text-stone-800 text-sm font-semibold rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer max-w-[230px] w-full sm:w-auto"
+              >
+                ${state.students.map(s => `
+                  <option value="${s.id}" ${s.id === state.selectedStudentId ? 'selected' : ''}>
+                    ${escapeHtml(s.name)} — ${escapeHtml(s.className)}
+                  </option>
+                `).join('')}
+              </select>
+            </div>
+
+            <!-- View Switcher + Reset -->
+            <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              <div class="inline-flex bg-stone-100 p-1 rounded-xl border border-stone-200">
+                <button onclick="switchView('teacher')" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition ${state.view === 'teacher' ? 'bg-indigo-700 text-white shadow-xs' : 'text-stone-600 hover:text-stone-900'}">
+                  Teacher${pendingCount > 0 ? ` (${pendingCount})` : ''}
+                </button>
+                <button onclick="switchView('parent')" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition ${state.view === 'parent' ? 'bg-indigo-700 text-white shadow-xs' : 'text-stone-600 hover:text-stone-900'}">
+                  Parent
+                </button>
+                <button onclick="switchView('ptm')" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1 ${state.view === 'ptm' ? 'bg-amber-500 text-white shadow-xs' : 'text-amber-700 hover:bg-amber-50'}">
+                  <span class="w-1.5 h-1.5 rounded-full ${state.view === 'ptm' ? 'bg-white' : 'bg-amber-500'}"></span>
+                  Live PTM
+                </button>
+              </div>
+              <button onclick="openResetModal()" title="Reset Demo Data" class="p-2 rounded-xl text-stone-500 hover:text-stone-800 hover:bg-stone-100 border border-transparent hover:border-stone-200 transition">
+                ${ICONS.reset}
+              </button>
+            </div>
+          </div>
+        </header>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // ENTRY SCREEN (2-BUTTON LOGIN)
+    // -------------------------------------------------------------------------
+    function renderEntryScreen() {
+      return `
+        <main class="flex-1 flex items-center justify-center p-4 sm:p-8 bg-gradient-to-b from-[#FAF9F6] via-[#FAF9F6] to-indigo-50/40">
+          <div class="max-w-xl w-full bg-white rounded-3xl shadow-xl border border-stone-200/90 p-7 sm:p-10 text-center">
+            <!-- Logo Mark -->
+            <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-700 to-indigo-900 text-white shadow-md mb-4 text-3xl font-extrabold">
+              ব
+            </div>
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold mb-4">
+              Powered by Wispr Flow
+            </div>
+
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-indigo-950 tracking-tight mb-2">
+              Bolo
+            </h1>
+            <p class="text-stone-600 text-sm sm:text-base max-w-md mx-auto mb-8 leading-relaxed">
+              Voice-first bridge between Indian teachers &amp; parents — powered by <span class="font-semibold text-indigo-800">Wispr Flow</span>.
+            </p>
+
+            <!-- 2 Large Entry Buttons -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+              <button
+                onclick="enterAs('teacher')"
+                class="group text-left p-5 rounded-2xl bg-indigo-700 hover:bg-indigo-800 text-white shadow-md hover:shadow-lg transition-all flex flex-col justify-between min-h-[140px]"
+              >
+                <div class="flex items-center justify-between w-full">
+                  <span class="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-xl">👩‍🏫</span>
+                  <span class="text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-full">English</span>
+                </div>
+                <div class="mt-4">
+                  <div class="text-lg font-bold">Continue as Teacher</div>
+                  <div class="text-xs text-indigo-100 mt-0.5">Voice workflows, parent inbox &amp; term timeline</div>
+                </div>
+              </button>
+
+              <button
+                onclick="enterAs('parent')"
+                class="group text-left p-5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white shadow-md hover:shadow-lg transition-all flex flex-col justify-between min-h-[140px]"
+              >
+                <div class="flex items-center justify-between w-full">
+                  <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-xl">👨‍👩‍👦</span>
+                  <span class="text-xs font-semibold bg-white/20 px-2.5 py-1 rounded-full">${LANG_META[state.parentLang].name}</span>
+                </div>
+                <div class="mt-4">
+                  <div class="text-lg font-bold">Continue as Parent</div>
+                  <div class="text-xs text-amber-50 mt-0.5">Listen in native language &amp; ask by voice</div>
+                </div>
+              </button>
+            </div>
+
+            <!-- Parent Language Selector Pills (All 7 Languages) -->
+            <div class="bg-stone-50 border border-stone-200 rounded-2xl p-3.5 mb-5">
+              <div class="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-2.5">Parent Native Language (7 Indian Languages)</div>
+              <div class="flex items-center justify-center gap-2 flex-wrap">
+                ${Object.values(LANG_META).map(l => `
+                  <button
+                    onclick="setParentLang('${l.code}')"
+                    class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition border ${state.parentLang === l.code
+                      ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                      : 'bg-white text-stone-700 border-stone-200 hover:border-indigo-300'}"
+                  >
+                    ${l.name} <span class="text-[11px] opacity-75">(${l.englishName})</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+          </div>
+        </main>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // TEACHER VIEW
+    // -------------------------------------------------------------------------
+    function renderTeacherView() {
+      const student = getCurrentStudent();
+      const pendingCount = student.inbox.filter(m => m.status === 'pending').length;
+
+      return `
+        <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 flex-1">
+          <!-- Sub-header & Navigation Tabs -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <div>
+              <h1 class="text-2xl font-extrabold text-stone-900">Teacher Workspace</h1>
+              <p class="text-sm text-stone-500">Student memory for <strong class="text-indigo-800">${escapeHtml(student.name)}</strong> (${escapeHtml(student.className)}, Roll #${escapeHtml(student.rollNo)})</p>
+            </div>
+
+            <div class="inline-flex bg-white p-1.5 rounded-2xl border border-stone-200 shadow-2xs self-start">
+              <button onclick="state.teacherTab='workflows'; render();" class="px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition ${state.teacherTab === 'workflows' ? 'bg-indigo-700 text-white shadow-xs' : 'text-stone-600 hover:bg-stone-50'}">
+                ${ICONS.workflow} Voice Workflows
+              </button>
+              <button onclick="state.teacherTab='inbox'; render();" class="px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition ${state.teacherTab === 'inbox' ? 'bg-indigo-700 text-white shadow-xs' : 'text-stone-600 hover:bg-stone-50'}">
+                ${ICONS.inbox} Parent Inbox
+                ${pendingCount > 0 ? `<span class="px-2 py-0.5 text-xs rounded-full ${state.teacherTab === 'inbox' ? 'bg-amber-400 text-indigo-950' : 'bg-rose-600 text-white'} font-bold">${pendingCount}</span>` : ''}
+              </button>
+              <button onclick="state.teacherTab='timeline'; render();" class="px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition ${state.teacherTab === 'timeline' ? 'bg-indigo-700 text-white shadow-xs' : 'text-stone-600 hover:bg-stone-50'}">
+                ${ICONS.timeline} Term Timeline
+                <span class="text-xs opacity-75">(${student.timeline.length})</span>
+              </button>
+            </div>
+          </div>
+
+          ${state.teacherTab === 'workflows' ? renderTeacherWorkflowsTab() : ''}
+          ${state.teacherTab === 'inbox' ? renderTeacherInboxTab() : ''}
+          ${state.teacherTab === 'timeline' ? renderTeacherTimelineTab() : ''}
+        </main>
+      `;
+    }
+
+    function renderTeacherWorkflowsTab() {
+      const wf = getActiveWorkflow();
+      const isListening = ui.activeVoiceZone === 'teacher-workflow';
+      const parentLangName = LANG_META[state.parentLang].name;
+
+      // Build preview of translated summary for parent
+      const filledFields = Object.entries(ui.teacherFields).filter(([_, v]) => v && v.trim());
+
+      return `
+        <!-- Workflow Selector Grid -->
+        <section class="mb-6">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-stone-500">Select Workflow Template (Voice Input + Output Template)</h2>
+            <button onclick="openCreateWorkflowModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs sm:text-sm font-semibold shadow-2xs transition">
+              ${ICONS.plus} Create Custom Workflow
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            ${state.workflows.map(w => {
+              const active = w.id === wf.id;
+              return `
+                <button
+                  onclick="selectWorkflow('${w.id}')"
+                  class="text-left p-3.5 rounded-2xl border transition-all flex flex-col justify-between ${active
+                    ? 'bg-indigo-700 text-white border-indigo-700 shadow-md ring-2 ring-indigo-300'
+                    : 'bg-white text-stone-800 border-stone-200 hover:border-indigo-300 hover:shadow-xs'}"
+                >
+                  <div class="flex items-center justify-between w-full mb-2">
+                    <span class="text-xl">${w.icon || '📝'}</span>
+                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${active
+                      ? 'bg-white/20 text-white'
+                      : (w.defaultShared ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200')}">
+                      ${w.defaultShared ? 'Shared' : 'Private'}
+                    </span>
+                  </div>
+                  <div>
+                    <div class="font-bold text-sm leading-snug">${escapeHtml(w.name)}</div>
+                    <div class="text-[11px] mt-1 ${active ? 'text-indigo-100' : 'text-stone-500'}">${w.fields.length} fields</div>
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <!-- Side-by-Side Voice-to-Template Workspace -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <!-- LEFT: Wispr Flow Voice Capture + Live Transcript -->
+          <div class="bg-white rounded-3xl border border-stone-200 shadow-sm p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <h3 class="font-bold text-stone-900 flex items-center gap-2">
+                  <span>${wf.icon || '📝'}</span>
+                  <span>Dictate: ${escapeHtml(wf.name)}</span>
+                </h3>
+              </div>
+              <span id="auto-format-status" class="text-xs font-medium text-stone-500 bg-stone-100 px-2.5 py-1 rounded-full">
+                Auto-formats (1.2s)
+              </span>
+            </div>
+
+            <!-- Big Wispr Flow Capture Area -->
+            <div
+              data-voice-zone="teacher-workflow"
+              onclick="if(!${isListening}) activateWisprZone('teacher-workflow')"
+              role="button"
+              tabindex="0"
+              class="cursor-pointer rounded-2xl p-6 text-center transition-all border-2 mb-4 ${isListening
+                ? 'bg-amber-50/90 border-amber-400 listening-glow'
+                : 'bg-indigo-50/60 hover:bg-indigo-50 border-dashed border-indigo-300'}"
+            >
+              <div class="flex flex-col items-center justify-center gap-2.5">
+                <div class="w-14 h-14 rounded-2xl flex items-center justify-center transition ${isListening ? 'bg-amber-500 text-white shadow-md' : 'bg-indigo-700 text-white shadow-sm'}">
+                  ${ICONS.micLg}
+                </div>
+                ${isListening ? `
+                  <div class="flex items-center gap-2.5">
+                    ${renderWaveform()}
+                    <span class="font-bold text-amber-900 text-sm sm:text-base">Listening for Wispr Flow dictation...</span>
+                  </div>
+                  <button
+                    type="button"
+                    onclick="stopWisprListening(event, 'teacher-workflow')"
+                    class="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold shadow-sm transition"
+                  >
+                    ${ICONS.stop}
+                    <span>Stop Listening</span>
+                  </button>
+                ` : `
+                  <div class="font-bold text-indigo-950 text-base">
+                    ${ui.lastStoppedZone === 'teacher-workflow' ? 'Dictation stopped — tap to resume' : 'Tap & Speak with Wispr Flow'}
+                  </div>
+                `}
+              </div>
+            </div>
+
+            <!-- Action Row: Simulate Voice + Format Now -->
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <button
+                data-voice-zone="teacher-workflow"
+                onclick="simulateWisprVoice('teacher-workflow', event)"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold transition"
+              >
+                Simulate Voice Input
+              </button>
+
+              <div class="flex items-center gap-2">
+                ${ui.teacherRawText ? `
+                  <button onclick="clearTeacherTranscript()" class="px-3 py-2 rounded-xl text-xs font-semibold text-stone-500 hover:bg-stone-100">Clear</button>
+                ` : ''}
+                <button
+                  onclick="runTeacherFormat(true)"
+                  class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold shadow-xs transition"
+                >
+                  ${ICONS.wand} Format Now
+                </button>
+              </div>
+            </div>
+
+            <!-- Live Editable Transcript -->
+            <div>
+              <label for="teacher-transcript-box" class="block text-xs font-semibold text-stone-500 uppercase tracking-wider mb-1.5">
+                Live Dictated Transcript (editable / pasteable)
+              </label>
+              <textarea
+                id="teacher-transcript-box"
+                rows="4"
+                oninput="handleVoiceInputUpdate('teacher-workflow', this.value, false)"
+                onfocus="ui.activeVoiceZone=null;"
+                placeholder="Wispr Flow dictation appears here..."
+                class="w-full px-4 py-3 rounded-2xl border border-stone-300 bg-stone-50/50 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm text-stone-800 leading-relaxed"
+              >${escapeHtml(ui.teacherRawText)}</textarea>
+            </div>
+          </div>
+
+          <!-- RIGHT: Live Structured Template Output -->
+          <div class="bg-white rounded-3xl border border-stone-200 shadow-sm p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="font-bold text-stone-900">Structured Output Cards</h3>
+              <span class="text-xs font-semibold px-2.5 py-1 rounded-full ${ui.teacherShareToggle ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                ${ui.teacherShareToggle ? 'Will Share with Parent' : 'Private Teacher Note'}
+              </span>
+            </div>
+
+            <!-- Entry date + attendance quick status -->
+            <div class="flex flex-wrap items-center gap-2 mb-4">
+              <label class="text-xs font-bold uppercase tracking-wider text-stone-500">Date</label>
+              <input
+                type="date"
+                value="${ui.entryDate}"
+                onchange="ui.entryDate = this.value || todayISO(); render();"
+                class="px-3 py-1.5 rounded-xl border border-stone-300 text-sm outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+              />
+              ${wf.id === 'wf_attendance' ? ['Present', 'Absent', 'Late', 'Half Day'].map(st => {
+                const a = attStyle(st);
+                const on = (ui.teacherFields['Attendance'] || '') === st;
+                return `<button type="button" onclick="setAttendanceStatus('${st}')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${on ? a.pill + ' border-transparent shadow-xs' : 'bg-white text-stone-600 border-stone-200 hover:border-indigo-300'}">${st}</button>`;
+              }).join('') : ''}
+            </div>
+
+            <!-- Editable Template Fields -->
+            <div class="space-y-3.5 mb-5">
+              ${wf.fields.map(field => `
+                <div class="bg-stone-50/80 border border-stone-200 rounded-2xl p-3.5 focus-within:border-indigo-400 focus-within:bg-white transition">
+                  <label class="block text-xs font-bold uppercase tracking-wider text-indigo-800 mb-1.5">${escapeHtml(field)}</label>
+                  <textarea
+                    rows="2"
+                    oninput="ui.teacherFields['${escapeHtml(field).replace(/'/g, "\\'")}'] = this.value; updateParentLivePreview();"
+                    placeholder="${escapeHtml(field)}"
+                    class="w-full bg-transparent text-sm text-stone-800 outline-none resize-none leading-relaxed"
+                  >${escapeHtml(ui.teacherFields[field] || '')}</textarea>
+                </div>
+              `).join('')}
+            </div>
+
+            <!-- Share with Parent Toggle -->
+            <div class="flex items-center justify-between p-4 rounded-2xl border mb-4 ${ui.teacherShareToggle ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50/50 border-rose-200'}">
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl flex items-center justify-center ${ui.teacherShareToggle ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}">
+                  ${ui.teacherShareToggle ? ICONS.share : ICONS.lock}
+                </div>
+                <div>
+                  <div class="text-sm font-bold text-stone-900">Share with Parent</div>
+                  <div class="text-xs text-stone-600">
+                    ${ui.teacherShareToggle ? `Shared in ${parentLangName}` : 'Private'}
+                  </div>
+                </div>
+              </div>
+              <button
+                onclick="ui.teacherShareToggle = !ui.teacherShareToggle; render();"
+                aria-label="Toggle share with parent"
+                class="relative shrink-0 w-12 h-7 rounded-full transition ${ui.teacherShareToggle ? 'bg-emerald-600' : 'bg-stone-300'}"
+              >
+                <span class="absolute top-0.5 ${ui.teacherShareToggle ? 'left-6' : 'left-0.5'} w-6 h-6 rounded-full bg-white shadow transition-all"></span>
+              </button>
+            </div>
+            <!-- Live Translated Parent Preview (with Quick 7-Language Preview Switcher) -->
+            <div id="teacher-parent-preview" class="${ui.teacherShareToggle && filledFields.length > 0 ? '' : 'hidden'} mb-5 bg-indigo-50/50 border border-indigo-200/80 rounded-2xl p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <span class="text-xs font-bold text-indigo-800">Live Parent Preview (${parentLangName})</span>
+                <div class="flex items-center gap-1 flex-wrap">
+                  ${Object.values(LANG_META).map(l => `
+                    <button
+                      type="button"
+                      onclick="setParentLang('${l.code}')"
+                      class="px-2 py-0.5 rounded-md text-[11px] font-bold transition ${state.parentLang === l.code ? 'bg-indigo-700 text-white' : 'bg-white text-stone-600 hover:bg-indigo-100 border border-indigo-100'}"
+                    >${l.name}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="space-y-1.5 text-sm text-stone-800">
+                ${filledFields.map(([k, v]) => `
+                  <div>
+                    <span class="font-bold text-indigo-950">${escapeHtml(translateFieldLabel(k, state.parentLang))}:</span>
+                    <span>${escapeHtml(translateEnToNative(v, state.parentLang))}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Save Button -->
+            <button
+              onclick="saveWorkflowToTimeline()"
+              class="w-full py-3.5 px-5 rounded-2xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-sm sm:text-base shadow-md hover:shadow-lg transition flex items-center justify-center gap-2"
+            >
+              ${ICONS.check}
+              <span>Save to ${escapeHtml(getCurrentStudent().name)}'s Timeline</span>
+            </button>
+          </div>
+        </section>
+      `;
+    }
+
+    function updateParentLivePreview() {
+      const container = document.getElementById('teacher-parent-preview');
+      if (!container) return;
+      const filled = Object.entries(ui.teacherFields).filter(([_, v]) => v && v.trim());
+      if (!ui.teacherShareToggle || filled.length === 0) {
+        container.classList.add('hidden');
+        return;
+      }
+      container.classList.remove('hidden');
+      const parentLangName = LANG_META[state.parentLang].name;
+      container.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <span class="text-xs font-bold text-indigo-800">Live Parent Preview (${parentLangName})</span>
+          <div class="flex items-center gap-1 flex-wrap">
+            ${Object.values(LANG_META).map(l => `
+              <button
+                type="button"
+                onclick="setParentLang('${l.code}')"
+                class="px-2 py-0.5 rounded-md text-[11px] font-bold transition ${state.parentLang === l.code ? 'bg-indigo-700 text-white' : 'bg-white text-stone-600 hover:bg-indigo-100 border border-indigo-100'}"
+              >${l.name}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="space-y-1.5 text-sm text-stone-800">
+          ${filled.map(([k, v]) => `
+            <div>
+              <span class="font-bold text-indigo-950">${escapeHtml(translateFieldLabel(k, state.parentLang))}:</span>
+              <span>${escapeHtml(translateEnToNative(v, state.parentLang))}</span>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // TEACHER: PARENT INBOX TAB
+    // -------------------------------------------------------------------------
+    function renderTeacherInboxTab() {
+      const student = getCurrentStudent();
+
+      return `
+        <section class="max-w-4xl">
+          <div class="mb-4">
+            <h2 class="text-lg font-bold text-stone-900">Incoming Parent Questions (${student.inbox.length})</h2>
+          </div>
+
+          ${student.inbox.length === 0 ? `
+            <div class="bg-white rounded-3xl border border-stone-200 p-10 text-center">
+              <div class="text-3xl mb-2">📭</div>
+              <div class="font-bold text-stone-800">No parent messages yet for ${escapeHtml(student.name)}</div>
+            </div>
+          ` : `
+            <div class="space-y-4">
+              ${student.inbox.map(msg => `
+                <div class="bg-white rounded-2xl border ${msg.status === 'pending' ? 'border-amber-300 shadow-sm' : 'border-stone-200'} p-5">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-stone-900">${escapeHtml(student.parentName)}</span>
+                      <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200">
+                        ${LANG_META[msg.lang]?.name || 'Native'} → English
+                      </span>
+                      <span class="text-xs text-stone-400">${escapeHtml(msg.timestamp)}</span>
+                    </div>
+                    <span class="text-xs font-bold px-2.5 py-1 rounded-full ${msg.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}">
+                      ${msg.status === 'pending' ? 'Needs Reply' : 'Replied ✓'}
+                    </span>
+                  </div>
+
+                  <div class="bg-indigo-50/70 border border-indigo-100 rounded-xl p-3.5 mb-2.5">
+                    <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-700 mb-1">Polite English Translation</div>
+                    <div class="text-base font-semibold text-stone-900">${escapeHtml(msg.englishText)}</div>
+                  </div>
+
+                  <div class="text-xs text-stone-500 bg-stone-50 rounded-xl px-3.5 py-2 border border-stone-200/70 mb-4">
+                    <span class="font-semibold">Original (${LANG_META[msg.lang]?.englishName || 'Native'}):</span> ${escapeHtml(msg.nativeText)}
+                  </div>
+
+                  <div class="flex items-center justify-end">
+                    <button
+                      onclick="selectWorkflow('wf_parent_reply', '${escapeHtml(msg.englishText).replace(/'/g, "\\'")}', '${msg.id}')"
+                      class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold shadow-xs transition"
+                    >
+                      ${ICONS.reply} Reply via Voice Workflow
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // TEACHER: CENTRALIZED TERM TIMELINE TAB
+    // -------------------------------------------------------------------------
+    function attStyle(status) {
+      const k = (status || '').trim().toLowerCase();
+      if (k === 'present') return { cell: 'bg-emerald-50 border-emerald-200', pill: 'bg-emerald-600 text-white', short: 'P' };
+      if (k === 'absent') return { cell: 'bg-rose-50 border-rose-200', pill: 'bg-rose-600 text-white', short: 'A' };
+      if (k === 'late') return { cell: 'bg-amber-50 border-amber-200', pill: 'bg-amber-500 text-white', short: 'L' };
+      if (k === 'half day') return { cell: 'bg-sky-50 border-sky-200', pill: 'bg-sky-600 text-white', short: 'HD' };
+      return { cell: 'bg-white border-stone-200', pill: 'bg-stone-400 text-white', short: '•' };
+    }
+
+    function setAttendanceStatus(status) {
+      ui.teacherFields['Attendance'] = status;
+      render();
+    }
+
+    function calNav(delta) {
+      ui.calMonth += delta;
+      if (ui.calMonth < 0) { ui.calMonth = 11; ui.calYear--; }
+      if (ui.calMonth > 11) { ui.calMonth = 0; ui.calYear++; }
+      render();
+    }
+    function calToday() {
+      const n = new Date();
+      ui.calYear = n.getFullYear();
+      ui.calMonth = n.getMonth();
+      ui.calSelected = todayISO();
+      render();
+    }
+    function calSelect(iso) { ui.calSelected = iso; render(); }
+    function addEntryForDay(iso) {
+      ui.entryDate = iso;
+      state.teacherTab = 'workflows';
+      render();
+    }
+
+    function renderTimelineCard(entry) {
+      return `
+        <article class="bg-white rounded-2xl border border-stone-200 shadow-2xs p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-stone-100">
+            <div class="flex items-center gap-2.5">
+              <span class="text-xl">${entry.workflowIcon || '📝'}</span>
+              <div>
+                <div class="font-bold text-stone-900 text-sm">${escapeHtml(entry.workflowName)}</div>
+                <div class="text-xs text-stone-400">${escapeHtml(entry.timestamp)}</div>
+              </div>
+            </div>
+            <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full ${entry.shared
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+              ${entry.shared ? ICONS.share : ICONS.lock}
+              ${entry.shared ? 'Shared with Parent' : 'Private Teacher Note'}
+            </span>
+          </div>
+          <div class="space-y-2">
+            ${Object.entries(entry.fields).filter(([_, v]) => v && v.trim()).map(([k, v]) => `
+              <div class="bg-stone-50 rounded-xl p-3 border border-stone-100">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-800 mb-1">${escapeHtml(k)}</div>
+                <div class="text-sm text-stone-800 leading-relaxed">${escapeHtml(v)}</div>
+              </div>
+            `).join('')}
+          </div>
+        </article>
+      `;
+    }
+
+    function renderTeacherTimelineTab() {
+      const student = getCurrentStudent();
+      const workflowTypes = [...new Set(student.timeline.map(t => t.workflowName))];
+      const today = todayISO();
+
+      const filtered = student.timeline.filter(item => {
+        if (ui.timelineFilter === 'all') return true;
+        if (ui.timelineFilter === 'shared') return item.shared;
+        if (ui.timelineFilter === 'private') return !item.shared;
+        return item.workflowName === ui.timelineFilter;
+      });
+
+      const y = ui.calYear, m = ui.calMonth;
+      const offset = (new Date(y, m, 1).getDay() + 6) % 7; // Monday-first
+      const dim = new Date(y, m + 1, 0).getDate();
+      const totalCells = Math.ceil((offset + dim) / 7) * 7;
+
+      // Month attendance summary (unfiltered)
+      const monthPrefix = y + '-' + pad2(m + 1) + '-';
+      const counts = { present: 0, absent: 0, late: 0, half: 0 };
+      student.timeline.forEach(e => {
+        if (e.workflowId !== 'wf_attendance' || !e.date || !e.date.startsWith(monthPrefix)) return;
+        const k = (e.fields['Attendance'] || '').trim().toLowerCase();
+        if (k === 'present') counts.present++;
+        else if (k === 'absent') counts.absent++;
+        else if (k === 'late') counts.late++;
+        else if (k === 'half day') counts.half++;
+      });
+      const marked = counts.present + counts.absent + counts.late + counts.half;
+      const pct = marked ? Math.round(((counts.present + counts.late + counts.half) / marked) * 100) : null;
+
+      const weekdayHeads = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      let cells = '';
+      for (let i = 0; i < totalCells; i++) {
+        const day = i - offset + 1;
+        if (day < 1 || day > dim) {
+          cells += `<div class="min-h-[64px] sm:min-h-[92px] rounded-xl bg-stone-50/40"></div>`;
+          continue;
+        }
+        const iso = y + '-' + pad2(m + 1) + '-' + pad2(day);
+        const dayEntries = filtered.filter(e => e.date === iso);
+        const attEntry = dayEntries.find(e => e.workflowId === 'wf_attendance');
+        const others = dayEntries.filter(e => e.workflowId !== 'wf_attendance');
+        const a = attEntry ? attStyle(attEntry.fields['Attendance']) : null;
+        const weekend = [0, 6].includes(new Date(y, m, day).getDay());
+        const selected = ui.calSelected === iso;
+        const isToday = iso === today;
+
+        cells += `
+          <button
+            onclick="calSelect('${iso}')"
+            class="min-h-[64px] sm:min-h-[92px] p-1.5 text-left rounded-xl border transition flex flex-col ${a ? a.cell : (weekend ? 'bg-stone-50 border-stone-100' : 'bg-white border-stone-200')} ${selected ? 'ring-2 ring-indigo-600 border-indigo-400' : 'hover:border-indigo-300'}"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-bold ${isToday ? 'bg-indigo-700 text-white w-6 h-6 rounded-full flex items-center justify-center' : (weekend ? 'text-stone-400' : 'text-stone-700')}">${day}</span>
+              ${a ? `<span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${a.pill}">${a.short}</span>` : ''}
+            </div>
+            <div class="mt-auto flex flex-wrap items-center gap-0.5 pt-1">
+              ${others.slice(0, 3).map(e => `<span class="text-sm leading-none" title="${escapeHtml(e.workflowName)}">${e.workflowIcon || '📝'}</span>`).join('')}
+              ${others.length > 3 ? `<span class="text-[10px] font-bold text-stone-500">+${others.length - 3}</span>` : ''}
+            </div>
+          </button>
+        `;
+      }
+
+      const selectedEntries = filtered.filter(e => e.date === ui.calSelected);
+      const selectedLabel = parseISO(ui.calSelected).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
+      return `
+        <section>
+          <!-- Filter Pills -->
+          <div class="flex flex-wrap items-center gap-2 mb-5">
+            ${[
+              { id: 'all', label: `All (${student.timeline.length})` },
+              { id: 'shared', label: 'Shared with Parent' },
+              { id: 'private', label: 'Private Only' },
+              ...workflowTypes.map(name => ({ id: name, label: name }))
+            ].map(pill => `
+              <button
+                onclick="ui.timelineFilter='${escapeHtml(pill.id).replace(/'/g, "\\'")}'; render();"
+                class="px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold border transition ${ui.timelineFilter === pill.id
+                  ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                  : 'bg-white text-stone-600 border-stone-200 hover:border-indigo-300'}"
+              >
+                ${escapeHtml(pill.label)}
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
+            <!-- Calendar -->
+            <div class="lg:col-span-3 bg-white rounded-3xl border border-stone-200 shadow-sm p-4 sm:p-5">
+              <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div class="flex items-center gap-2">
+                  <button onclick="calNav(-1)" aria-label="Previous month" class="w-9 h-9 rounded-xl border border-stone-200 hover:bg-stone-50 font-bold text-stone-700">‹</button>
+                  <h2 class="text-lg font-extrabold text-stone-900 min-w-[150px] text-center">${MONTHS_FULL[m]} ${y}</h2>
+                  <button onclick="calNav(1)" aria-label="Next month" class="w-9 h-9 rounded-xl border border-stone-200 hover:bg-stone-50 font-bold text-stone-700">›</button>
+                </div>
+                <button onclick="calToday()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100">Today</button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 mb-4 text-[11px] font-bold">
+                <span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800">Present ${counts.present}</span>
+                <span class="px-2 py-1 rounded-lg bg-rose-100 text-rose-800">Absent ${counts.absent}</span>
+                <span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-800">Late ${counts.late}</span>
+                <span class="px-2 py-1 rounded-lg bg-sky-100 text-sky-800">Half Day ${counts.half}</span>
+                ${pct !== null ? `<span class="px-2 py-1 rounded-lg bg-indigo-700 text-white ml-auto">${pct}% attendance</span>` : ''}
+              </div>
+
+              <div class="grid grid-cols-7 gap-1.5 mb-1.5">
+                ${weekdayHeads.map(h => `<div class="text-center text-[11px] font-bold uppercase tracking-wider ${h === 'Sat' || h === 'Sun' ? 'text-stone-300' : 'text-stone-500'}">${h}</div>`).join('')}
+              </div>
+              <div class="grid grid-cols-7 gap-1.5">${cells}</div>
+            </div>
+
+            <!-- Selected day -->
+            <div class="lg:col-span-2 lg:sticky lg:top-24">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <h3 class="font-extrabold text-stone-900 text-sm sm:text-base">${escapeHtml(selectedLabel)}</h3>
+                <button onclick="addEntryForDay('${ui.calSelected}')" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold shadow-xs transition">
+                  ${ICONS.plus} Add entry
+                </button>
+              </div>
+              ${selectedEntries.length === 0 ? `
+                <div class="bg-white rounded-2xl border border-stone-200 p-8 text-center text-sm text-stone-400">No entries</div>
+              ` : `
+                <div class="space-y-3">${selectedEntries.map(renderTimelineCard).join('')}</div>
+              `}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // PARENT VIEW (VOICE-FIRST, NATIVE LANGUAGE)
+    // -------------------------------------------------------------------------
+    function renderParentView() {
+      const student = getCurrentStudent();
+      const lang = state.parentLang;
+      const t = UI_STRINGS[lang];
+      const sharedEntries = student.timeline.filter(e => e.shared && !(e.workflowId === 'wf_attendance' && /^present$/i.test((e.fields['Attendance'] || '').trim())));
+      const snapshot = generateTermSnapshot(student, lang);
+      const isListening = ui.activeVoiceZone === 'parent-ask';
+
+      const snapshotTtsText = `${t.strengthLabel}: ${snapshot.strengthNative}. ${t.focusLabel}: ${snapshot.focusNative}. ${t.upcomingLabel}: ${snapshot.upcomingNative}.`;
+
+      return `
+        <main class="max-w-4xl mx-auto w-full px-4 sm:px-6 py-6 flex-1 space-y-6">
+          <!-- Parent Header + 7-Language Toggle Pills -->
+          <div class="flex flex-col gap-3">
+            <div>
+              <div class="text-xs font-bold uppercase tracking-wider text-indigo-700">${t.parentWelcome}</div>
+              <h1 class="text-2xl sm:text-3xl font-extrabold text-stone-900 mt-0.5">${escapeHtml(student.name)} <span class="text-base font-semibold text-stone-500">(${escapeHtml(student.className)})</span></h1>
+            </div>
+
+            <div class="flex items-center gap-1.5 flex-wrap bg-white p-1.5 rounded-2xl border border-stone-200 shadow-2xs">
+              ${Object.values(LANG_META).map(l => `
+                <button
+                  onclick="setParentLang('${l.code}')"
+                  class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition ${lang === l.code ? 'bg-indigo-700 text-white shadow-xs' : 'text-stone-600 hover:bg-stone-50'}"
+                >
+                  ${l.name}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 1. TERM SNAPSHOT CARD -->
+          <section class="bg-gradient-to-br from-indigo-800 to-indigo-950 text-white rounded-3xl p-5 sm:p-6 shadow-md">
+            <div class="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <span class="inline-block text-xs font-semibold bg-white/15 px-3 py-1 rounded-full mb-2">${t.termSnapshot}</span>
+                <h2 class="text-lg sm:text-xl font-bold">${escapeHtml(student.name)} — Term Overview</h2>
+              </div>
+              <button
+                onclick="speakText('${escapeHtml(snapshotTtsText).replace(/'/g, "\\'")}', '${lang}', 'tts_snapshot')"
+                class="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-sm transition ${ui.speakingId === 'tts_snapshot'
+                  ? 'bg-amber-400 text-indigo-950 speaking-active'
+                  : 'bg-white text-indigo-900 hover:bg-amber-50 shadow-sm'}"
+              >
+                ${ui.speakingId === 'tts_snapshot' ? ICONS.stop : ICONS.speaker}
+                <span>${ui.speakingId === 'tts_snapshot' ? t.stopBtn : t.listenBtn}</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="bg-white/10 rounded-2xl p-3.5 border border-white/10">
+                <div class="text-xs font-bold text-emerald-300 uppercase tracking-wider mb-1">🌟 ${t.strengthLabel}</div>
+                <div class="text-sm sm:text-base font-medium leading-relaxed">${escapeHtml(snapshot.strengthNative)}</div>
+              </div>
+              <div class="bg-white/10 rounded-2xl p-3.5 border border-white/10">
+                <div class="text-xs font-bold text-amber-300 uppercase tracking-wider mb-1">🎯 ${t.focusLabel}</div>
+                <div class="text-sm sm:text-base font-medium leading-relaxed">${escapeHtml(snapshot.focusNative)}</div>
+              </div>
+              <div class="bg-white/10 rounded-2xl p-3.5 border border-white/10">
+                <div class="text-xs font-bold text-sky-300 uppercase tracking-wider mb-1">📅 ${t.upcomingLabel}</div>
+                <div class="text-sm sm:text-base font-medium leading-relaxed">${escapeHtml(snapshot.upcomingNative)}</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. ASK / REQUEST DETAILS (VOICE-FIRST) -->
+          <section class="bg-white rounded-3xl border-2 border-amber-200 shadow-sm p-5 sm:p-6">
+            <div class="mb-4">
+              <h2 class="text-lg sm:text-xl font-extrabold text-stone-900">${t.askTitle}</h2>
+              <p class="text-sm text-stone-600 mt-0.5">${t.askSubtitle}</p>
+            </div>
+
+            <!-- Big Voice Capture Button -->
+            <div
+              data-voice-zone="parent-ask"
+              onclick="if(!${isListening}) activateWisprZone('parent-ask')"
+              role="button"
+              tabindex="0"
+              class="cursor-pointer rounded-2xl p-6 text-center transition-all border-2 mb-4 ${isListening
+                ? 'bg-amber-50 border-amber-500 listening-glow'
+                : 'bg-amber-50/50 hover:bg-amber-50 border-dashed border-amber-300'}"
+            >
+              <div class="flex flex-col items-center gap-2.5">
+                <div class="w-16 h-16 rounded-2xl flex items-center justify-center shadow-md transition ${isListening ? 'bg-amber-500 text-white' : 'bg-indigo-700 text-white'}">
+                  ${ICONS.micLg}
+                </div>
+                ${isListening ? `
+                  <div class="flex items-center gap-2">
+                    ${renderWaveform()}
+                    <span class="font-bold text-amber-900 text-base">${t.listening}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onclick="stopWisprListening(event, 'parent-ask')"
+                    class="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold shadow-sm transition"
+                  >
+                    ${ICONS.stop}
+                    <span>${t.stopListeningBtn}</span>
+                  </button>
+                ` : `
+                  <div class="font-extrabold text-indigo-950 text-base sm:text-lg">
+                    ${ui.lastStoppedZone === 'parent-ask' ? t.stoppedHint : t.tapSpeak}
+                  </div>
+                `}
+              </div>
+            </div>
+
+            <!-- Quick Request Chips + Simulate Voice -->
+            <div class="flex flex-wrap items-center gap-2 mb-4">
+              ${t.quickChips.map(chip => `
+                <button
+                  onclick="useQuickChip('${escapeHtml(chip.text).replace(/'/g, "\\'")}')"
+                  class="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-indigo-50 hover:text-indigo-800 border border-stone-200 text-xs sm:text-sm font-semibold text-stone-700 transition"
+                >
+                  💬 ${escapeHtml(chip.label)}
+                </button>
+              `).join('')}
+
+              <button
+                data-voice-zone="parent-ask"
+                onclick="simulateWisprVoice('parent-ask', event)"
+                class="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold transition"
+              >
+                ${t.simulateVoice}
+              </button>
+            </div>
+
+            <!-- Editable Native Input -->
+            <textarea
+              id="parent-ask-input"
+              rows="2"
+              oninput="handleVoiceInputUpdate('parent-ask', this.value, false)"
+              onfocus="ui.activeVoiceZone=null;"
+              placeholder="${t.tapSpeak}..."
+              class="w-full px-4 py-3 rounded-2xl border border-stone-300 bg-stone-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none text-base text-stone-900 mb-3"
+            >${escapeHtml(ui.parentAskText)}</textarea>
+
+            <!-- Live Native + English Translation Preview & Send -->
+            <div id="parent-translation-preview" class="${ui.parentAskText.trim() ? '' : 'hidden'}"></div>
+          </section>
+
+          <!-- 3. DAY-TO-DAY SUMMARY FEED -->
+          <section>
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-lg sm:text-xl font-extrabold text-stone-900">${t.dayToDay}</h2>
+              <span class="text-xs font-semibold text-stone-500">${sharedEntries.length} updates</span>
+            </div>
+
+            ${sharedEntries.length === 0 ? `
+              <div class="bg-white rounded-3xl border border-stone-200 p-8 text-center text-stone-500">${t.noUpdates}</div>
+            ` : `
+              <div class="space-y-4">
+                ${sharedEntries.map(entry => {
+                  const showEn = !!ui.showEnglishCards[entry.id];
+                  const cardTitle = translateWorkflowName(entry.workflowName, lang);
+                  const translatedPairs = Object.entries(entry.fields)
+                    .filter(([_, v]) => v && v.trim())
+                    .map(([k, v]) => ({
+                      labelNative: translateFieldLabel(k, lang),
+                      valueNative: translateEnToNative(v, lang),
+                      labelEn: k,
+                      valueEn: v
+                    }));
+
+                  const ttsCombined = `${cardTitle}. ` + translatedPairs.map(p => `${p.labelNative}: ${p.valueNative}`).join('. ');
+                  const isSpeaking = ui.speakingId === 'tts_' + entry.id;
+
+                  return `
+                    <article class="bg-white rounded-3xl border border-stone-200 shadow-sm p-5 sm:p-6">
+                      <div class="flex items-start justify-between gap-3 mb-4">
+                        <div class="flex items-center gap-3">
+                          <span class="w-11 h-11 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-2xl">${entry.workflowIcon || '📝'}</span>
+                          <div>
+                            <h3 class="font-extrabold text-stone-900 text-base sm:text-lg">${escapeHtml(cardTitle)}</h3>
+                            <div class="text-xs font-medium text-stone-400">${escapeHtml(entry.timestamp)}</div>
+                          </div>
+                        </div>
+
+                        <button
+                          onclick="speakText('${escapeHtml(ttsCombined).replace(/'/g, "\\'")}', '${lang}', 'tts_${entry.id}')"
+                          class="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-sm transition ${isSpeaking
+                            ? 'bg-indigo-700 text-white speaking-active'
+                            : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200'}"
+                        >
+                          ${isSpeaking ? ICONS.stop : ICONS.speaker}
+                          <span>${isSpeaking ? t.stopBtn : t.listenBtn}</span>
+                        </button>
+                      </div>
+
+                      <div class="space-y-3">
+                        ${translatedPairs.map(p => `
+                          <div class="bg-stone-50 rounded-2xl p-3.5 border border-stone-100">
+                            <div class="text-xs font-bold text-indigo-700 mb-1">${escapeHtml(p.labelNative)}</div>
+                            <div class="text-base font-semibold text-stone-900 leading-relaxed">${escapeHtml(p.valueNative)}</div>
+                            ${showEn ? `
+                              <div class="mt-2 pt-2 border-t border-stone-200/80 text-xs text-stone-500">
+                                <span class="font-semibold">${escapeHtml(p.labelEn)}:</span> ${escapeHtml(p.valueEn)}
+                              </div>
+                            ` : ''}
+                          </div>
+                        `).join('')}
+                      </div>
+
+                      <div class="mt-3 flex justify-end">
+                        <button
+                          onclick="ui.showEnglishCards['${entry.id}'] = !ui.showEnglishCards['${entry.id}']; render();"
+                          class="text-xs font-semibold text-stone-500 hover:text-indigo-700 px-2.5 py-1 rounded-lg hover:bg-stone-100 transition"
+                        >
+                          ${showEn ? t.hideEnglish : t.showEnglish}
+                        </button>
+                      </div>
+                    </article>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </section>
+        </main>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // LIVE MEETING (PTM) MODE
+    // -------------------------------------------------------------------------
+    function renderPtmView() {
+      const student = getCurrentStudent();
+      const lang = state.parentLang;
+      const t = UI_STRINGS[lang];
+      const suggestions = generatePtmSuggestions(student, lang);
+      const teacherListening = ui.activeVoiceZone === 'ptm-teacher';
+      const parentListening = ui.activeVoiceZone === 'ptm-parent';
+
+      return `
+        <main class="max-w-5xl mx-auto w-full px-4 sm:px-6 py-5 flex-1 flex flex-col gap-5">
+          <!-- PTM Header -->
+          <div class="bg-white rounded-3xl border border-stone-200 shadow-2xs p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                                <h1 class="text-lg sm:text-xl font-extrabold text-stone-900">Live PTM Bridge — ${escapeHtml(student.name)}</h1>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex items-center gap-1 flex-wrap bg-stone-100 p-1 rounded-xl border border-stone-200">
+                ${Object.values(LANG_META).map(l => `
+                  <button onclick="setParentLang('${l.code}')" class="px-2.5 py-1 rounded-lg text-xs font-bold transition ${lang === l.code ? 'bg-indigo-700 text-white shadow-2xs' : 'text-stone-600 hover:bg-white'}">${l.name}</button>
+                `).join('')}
+              </div>
+              <button
+                onclick="openEndPtmModal()"
+                class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm transition flex items-center gap-1.5"
+              >
+                ${ICONS.check} End PTM &amp; Save
+              </button>
+            </div>
+          </div>
+
+          <!-- Bilingual Conversation Thread -->
+          <section id="ptm-thread" class="bg-white rounded-3xl border border-stone-200 shadow-sm p-4 sm:p-6 min-h-[260px] max-h-[420px] overflow-y-auto space-y-4">
+            ${student.ptmTurns.length === 0 ? `
+              <div class="h-full flex flex-col items-center justify-center py-10 text-center text-stone-400">
+                <div class="text-3xl mb-2">🎙️</div>
+              </div>
+            ` : student.ptmTurns.map(turn => {
+              const isTeacher = turn.speaker === 'teacher';
+              const speakLang = isTeacher ? lang : 'en';
+              const speakContent = turn.translatedText;
+              const isSpeaking = ui.speakingId === 'tts_' + turn.id;
+
+              return `
+                <div class="flex ${isTeacher ? 'justify-start' : 'justify-end'}">
+                  <div class="max-w-[88%] sm:max-w-[75%] rounded-2xl p-4 border ${isTeacher
+                    ? 'bg-indigo-50/70 border-indigo-200 rounded-tl-sm'
+                    : 'bg-amber-50/80 border-amber-200 rounded-tr-sm'}">
+                    <div class="flex items-center justify-between gap-3 mb-2">
+                      <span class="text-xs font-extrabold uppercase tracking-wider ${isTeacher ? 'text-indigo-800' : 'text-amber-800'}">
+                        ${isTeacher ? '👩‍🏫 Teacher (English)' : `👨‍👩‍👦 Parent (${LANG_META[turn.lang || lang].name})`}
+                      </span>
+                      <span class="text-[11px] text-stone-400">${escapeHtml(turn.timestamp)}</span>
+                    </div>
+
+                    <div class="text-sm text-stone-600 mb-2">${escapeHtml(turn.originalText)}</div>
+
+                    <div class="bg-white rounded-xl p-3 border ${isTeacher ? 'border-indigo-100' : 'border-amber-200/70'} flex items-start justify-between gap-3">
+                      <div>
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-0.5">
+                          ${isTeacher ? `For Parent (${LANG_META[lang].name})` : 'For Teacher (English)'}
+                        </div>
+                        <div class="text-sm sm:text-base font-bold text-stone-900 leading-relaxed">${escapeHtml(turn.translatedText)}</div>
+                      </div>
+                      <button
+                        onclick="speakText('${escapeHtml(speakContent).replace(/'/g, "\\'")}', '${speakLang}', 'tts_${turn.id}')"
+                        title="Play translation aloud"
+                        class="shrink-0 p-2.5 rounded-xl transition ${isSpeaking
+                          ? 'bg-indigo-700 text-white speaking-active'
+                          : 'bg-stone-100 hover:bg-indigo-100 text-indigo-800'}"
+                      >
+                        ${isSpeaking ? ICONS.stop : ICONS.speaker}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </section>
+
+          <!-- Question suggestions -->
+          <section class="bg-amber-50/70 border border-amber-200 rounded-3xl p-4 sm:p-5">
+            <div class="flex items-center gap-2 text-xs font-bold text-amber-900 uppercase tracking-wider mb-3">
+              <span>${t.ptmSuggestionsTitle}</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              ${suggestions.map((sug, idx) => `
+                <div class="bg-white rounded-2xl border border-amber-200/90 p-3 shadow-2xs flex flex-col justify-between gap-2 hover:border-amber-400 transition">
+                  <button onclick="sendPtmTurn('parent', '${escapeHtml(sug.native).replace(/'/g, "\\'")}')" class="text-left">
+                    <div class="text-sm font-bold text-stone-900 leading-snug">${escapeHtml(sug.native)}</div>
+                    <div class="text-xs text-stone-500 mt-1">${escapeHtml(sug.english)}</div>
+                  </button>
+                  <div class="flex items-center justify-between pt-2 border-t border-stone-100">
+                    <button
+                      onclick="speakText('${escapeHtml(sug.native).replace(/'/g, "\\'")}', '${lang}', 'tts_sug_${idx}')"
+                      class="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900"
+                    >
+                      ${ICONS.speaker} ${t.listenBtn}
+                    </button>
+                    <button
+                      onclick="sendPtmTurn('parent', '${escapeHtml(sug.native).replace(/'/g, "\\'")}')"
+                      class="inline-flex items-center gap-1 text-xs font-bold text-amber-700 hover:text-amber-900"
+                    >
+                      Ask Now →
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <!-- 2-Way Alternating Voice Capture Controls -->
+          <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Teacher Capture -->
+            <div data-voice-zone="ptm-teacher" class="bg-white rounded-3xl border border-indigo-200 shadow-sm p-4 sm:p-5">
+              <div class="flex items-center justify-between mb-3">
+                <span class="font-extrabold text-indigo-950 text-sm">👩‍🏫 Teacher Speaks (English)</span>
+                <button onclick="simulateWisprVoice('ptm-teacher', event)" class="text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                  Simulate
+                </button>
+              </div>
+
+              ${teacherListening ? `
+                <div class="w-full py-3 px-4 rounded-2xl border-2 bg-amber-50 border-amber-400 text-amber-900 listening-glow flex items-center justify-between gap-2 mb-3">
+                  <div class="flex items-center gap-2.5 font-bold text-sm">
+                    ${renderWaveform()}
+                    <span>Listening (Wispr Flow)...</span>
+                  </div>
+                  <button
+                    type="button"
+                    onclick="stopWisprListening(event, 'ptm-teacher')"
+                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition"
+                  >
+                    ${ICONS.stop} Stop
+                  </button>
+                </div>
+              ` : `
+                <button
+                  onclick="activateWisprZone('ptm-teacher')"
+                  class="w-full py-3.5 px-4 rounded-2xl border-2 font-bold text-sm flex items-center justify-center gap-2.5 mb-3 transition bg-indigo-700 hover:bg-indigo-800 border-indigo-700 text-white"
+                >
+                  ${ICONS.mic}
+                  <span>${ui.lastStoppedZone === 'ptm-teacher' ? 'Stopped — Tap to Speak as Teacher' : 'Tap & Speak as Teacher'}</span>
+                </button>
+              `}
+
+              <div class="flex gap-2">
+                <input
+                  id="ptm-teacher-input"
+                  type="text"
+                  value="${escapeHtml(ui.ptmTeacherText)}"
+                  oninput="handleVoiceInputUpdate('ptm-teacher', this.value, false)"
+                  onkeydown="if(event.key==='Enter') sendPtmTurn('teacher')"
+                  placeholder="Dictated English appears here..."
+                  class="flex-1 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <button onclick="sendPtmTurn('teacher')" class="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-semibold text-sm flex items-center gap-1">
+                  ${ICONS.send}
+                </button>
+              </div>
+            </div>
+
+            <!-- Parent Capture -->
+            <div data-voice-zone="ptm-parent" class="bg-white rounded-3xl border border-amber-300 shadow-sm p-4 sm:p-5">
+              <div class="flex items-center justify-between mb-3">
+                <span class="font-extrabold text-amber-950 text-sm">👨‍👩‍👦 ${t.ptmParentSpeak}</span>
+                <button onclick="simulateWisprVoice('ptm-parent', event)" class="text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                  ${t.simulateVoice}
+                </button>
+              </div>
+
+              ${parentListening ? `
+                <div class="w-full py-3 px-4 rounded-2xl border-2 bg-amber-100 border-amber-500 text-amber-950 listening-glow flex items-center justify-between gap-2 mb-3">
+                  <div class="flex items-center gap-2.5 font-bold text-sm">
+                    ${renderWaveform()}
+                    <span>${t.listening}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onclick="stopWisprListening(event, 'ptm-parent')"
+                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition"
+                  >
+                    ${ICONS.stop} ${t.stopListeningBtn}
+                  </button>
+                </div>
+              ` : `
+                <button
+                  onclick="activateWisprZone('ptm-parent')"
+                  class="w-full py-3.5 px-4 rounded-2xl border-2 font-bold text-sm flex items-center justify-center gap-2.5 mb-3 transition bg-amber-500 hover:bg-amber-600 border-amber-500 text-white"
+                >
+                  ${ICONS.mic}
+                  <span>${ui.lastStoppedZone === 'ptm-parent' ? t.stoppedHint : t.ptmParentSpeak}</span>
+                </button>
+              `}
+
+              <div class="flex gap-2">
+                <input
+                  id="ptm-parent-input"
+                  type="text"
+                  value="${escapeHtml(ui.ptmParentText)}"
+                  oninput="handleVoiceInputUpdate('ptm-parent', this.value, false)"
+                  onkeydown="if(event.key==='Enter') sendPtmTurn('parent')"
+                  placeholder="${t.tapSpeak}..."
+                  class="flex-1 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm outline-none focus:ring-2 focus:ring-amber-500"
+                />
+                <button onclick="sendPtmTurn('parent')" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold text-sm flex items-center gap-1">
+                  ${ICONS.send}
+                </button>
+              </div>
+            </div>
+          </section>
+        </main>
+      `;
+    }
+
+    // =========================================================================
+    // 14. MASTER RENDER LOOP
+    // =========================================================================
+    function render() {
+      const app = document.getElementById('app');
+
+      if (state.view === 'entry') {
+        app.innerHTML = renderEntryScreen();
+        return;
+      }
+
+      let content = '';
+      if (state.view === 'teacher') content = renderTeacherView();
+      else if (state.view === 'parent') content = renderParentView();
+      else if (state.view === 'ptm') content = renderPtmView();
+
+      app.innerHTML = renderTopBar() + content;
+
+      // Re-hydrate parent translation preview if text exists
+      if (state.view === 'parent' && ui.parentAskText.trim()) {
+        updateParentAskPreviewDOM();
+      }
+    }
+
+    // Voice output needs Microsoft Edge: prompt anyone on another browser
+    (function () {
+      if (/Edg(A|iOS)?\//.test(navigator.userAgent)) return;
+      const bar = document.createElement('div');
+      bar.className = 'bg-amber-500 text-white text-sm font-semibold px-4 py-2 flex items-center justify-center gap-3';
+      bar.innerHTML = '<span>Voice output works in Microsoft Edge</span><a href="microsoft-edge:' + location.href + '" class="px-3 py-1 rounded-lg bg-white text-amber-700 font-bold">Open in Edge</a>';
+      document.body.insertBefore(bar, document.body.firstChild);
+    })();
+
+    // Boot application
+    initTeacherWorkflowState(state.activeWorkflowId);
+    render();
+  </script>
+</body>
+</html>
